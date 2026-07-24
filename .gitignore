@@ -1,0 +1,31 @@
+# Build output
+/build/
+/out/
+/install/
+*.obj
+*.pdb
+*.ilk
+*.exe
+*.dll
+*.lib
+*.exp
+
+# Visual Studio / VS Code
+.vs/
+.vscode/
+CMakeUserPresets.json
+*.user
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# USB captures are large and machine-specific; keep decoded findings in docs/ instead.
+# Small, deliberately-committed sample captures live in tools/leviathan_probe/tests/data/.
+/captures/*.pcap
+/captures/*.pcapng

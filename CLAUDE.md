@@ -1,0 +1,103 @@
+# CLAUDE.md
+
+Priming doc for Claude Code sessions on this project. Read this fully before making changes. Keep it updated as decisions get made — this file is the source of truth for scope and architecture, not any one conversation.
+
+## Project
+
+A replacement for Razer Synapse: a lightweight, always-on Windows service/app that drives RGB lighting and animations for a fixed, known set of personal peripherals, with clean handling of USB hotplug (KVM switching) and eventual game-driven lighting takeovers. Goal is to fully uninstall Synapse when done.
+
+This is a personal tool for exactly the hardware listed below — not a general-purpose RGB SDK. Don't add abstraction for devices we don't own.
+
+## Hardware inventory
+
+| Device | Role | Backend | Participates in |
+|---|---|---|---|
+| Razer Ornata V2 | keyboard | OpenRGB (already supported) | ambient + reactive |
+| Razer Basilisk V3 | mouse | OpenRGB (already supported) | ambient only |
+| Razer Leviathan V2 Pro | soundbar, RGB only | **unsupported anywhere** — needs our own protocol reverse-engineering (see Phase 1) | ambient + reactive |
+
+These are defaults, not hardcoded — see "Per-device effect participation" under Architecture. Keyboard and mouse sit on a KVM switch and will disconnect/reconnect frequently.
+
+The Leviathan is not on the KVM, but **it is not always connected either**: observed on 2026-07-24 to power down when idle and vanish from the USB bus entirely (HID collections, composite device, and audio endpoint all gone), returning only when woken. Treat its hotplug behaviour as no less demanding than the KVM devices', and expect it to be absent for long stretches. Device PIDs: Ornata V2 `0x025D`, Basilisk V3 `0x0099`, Leviathan V2 Pro `0x0548`, all under vendor `0x1532`.
+
+## Goals, in priority order
+
+1. **Leviathan probe harness** — automate capturing and decoding the Leviathan V2 Pro's RGB USB protocol. Just enough to drive it ourselves; no upstream contribution planned.
+2. **Controller application** — our own C++ app owns a single animation tick loop and pushes frames to all three devices through a unified device abstraction (OpenRGB-backed for keyboard/mouse, direct HID for the Leviathan). We do not run OpenRGB's Effects Plugin live alongside our engine — one process owns animation state, full stop (see "Animation engine" under Architecture for why). Pattern math (breathing curve, rainbow phase, ripple falloff, etc.) can be ported from the open-source OpenRGB Effects Plugin as reference rather than derived from scratch, but the tick loop, state, and per-device dispatch are ours.
+   - Effect categories are at minimum **ambient** (always-running background animation) and **reactive** (responds to input — keypresses, clicks, etc.). Each device has a configurable set of categories it participates in — this is a per-device setting in the config, not a hardcoded assumption. Default participation is in the hardware inventory table above; it should be user-editable without a rebuild.
+   - Stretch: game/app takeover — let a foreground app or a game hook request temporary exclusive control of lighting, then hand back cleanly to the ambient animation when it's done.
+3. **Robust hotplug handling** — keyboard/mouse arrival and removal (KVM switching) must never crash, leak handles, or require a restart. Leviathan disconnect (e.g. PC reboot / device power loss) same treatment.
+4. **Efficiency** — this runs 24/7 in the background. Target: effectively idle CPU (event-driven, no busy-polling animation frames faster than the eye needs, ~30-60fps cap on active animations, near-zero when static), small resident memory footprint. Avoid polling loops where an OS notification (WM_DEVICECHANGE / OpenRGB hotplug callback) will do.
+5. **Production packaging** — installable, runs at logon via a Scheduled Task, with clean uninstall. This is meant to fully replace Synapse, so no lingering dependency on Razer software once done.
+
+## Non-goals
+
+- No support for Razer devices we don't own.
+- No cross-platform support (Windows only, at least for v1).
+- No reimplementing OpenRGB's SDK server — we're a client of it for keyboard/mouse.
+- No key rebinding / macro / DPI management — RGB and animation only, matching the original ask.
+
+## Architecture
+
+**Animation engine:**
+- One engine, one process, one tick loop. Do not run OpenRGB's Effects Plugin live alongside our own animation logic — that creates two independent clocks that have to be kept in sync for the Leviathan to look unified with the keyboard/mouse, complicates game takeover (would need to preempt two systems instead of one), and costs more resident memory/CPU for overlapping work. OpenRGB itself is still used, but only as an I/O backend (SDK, headless/`--server`, no GUI needed) for the keyboard and mouse — not as the thing deciding what color anything is.
+- Reference, don't run: OpenRGB's Effects Plugin (GPL, GitLab `OpenRGBDevelopers/OpenRGBEffectsPlugin`) is a good source for pattern math — breathing curves, rainbow phase shifts, reactive ripple falloff from a keypress. Port the logic for personal use; don't vendor/link its code wholesale, and don't treat it as a live dependency.
+- **Per-device effect participation.** Every device declares which effect categories it takes part in — at minimum `ambient` and `reactive` — as config, not code. Example shape (exact schema TBD in Phase 2):
+  ```json
+  {
+    "ornata_v2":    { "ambient": true,  "reactive": true },
+    "basilisk_v3":  { "ambient": true,  "reactive": false },
+    "leviathan_pro":{ "ambient": true,  "reactive": true }
+  }
+  ```
+  The engine computes ambient frames for all `ambient`-participating devices in lockstep (shared phase/timing so they read as one animation), and independently fires reactive frames only at devices with `reactive: true` when the triggering input event happens — a keypress reactive effect should not touch the mouse's LEDs even though the mouse is otherwise in the ambient rotation. Reactive effects that need a per-key matrix (e.g. ripple) are inherently keyboard-shaped; for devices without an addressable matrix (mouse zones, Leviathan's zones) reactive participation should map to a simpler cue — flash/pulse rather than a literal ripple — not fail or be silently ignored.
+
+**Language split:**
+- **Controller app: C++.** This is the always-on process; efficiency matters most here, and the user is a game engineer comfortable in C++ with VS2026 already set up. Use it.
+- **Leviathan probe harness: Python is fine.** This is a dev-time tool (parsing USBPcap/Wireshark captures, diffing packets, driving experiment loops against the device), not something that runs in production. Optimize for iteration speed here, not runtime efficiency.
+
+**Process model:**
+- Single-user desktop, no pre-login lighting requirement — run as a **logon-time Scheduled Task** (interactive session, not a Windows Service). Simpler packaging, normal debugging (F5, console output), no Session 0 isolation issues for device notifications. Revisit as a service later only if boot-time-before-login lighting becomes a real want.
+- One always-on core process (`RGBControllerApp` or similar): owns animation state machine, talks to OpenRGB's SDK (TCP, localhost) for keyboard/mouse, talks directly to the Leviathan over HID (hidapi or raw HID via SetupDi/HidD Windows APIs) once its protocol is known.
+- Task Scheduler config should enable "restart on failure" (a few retries with backoff) as a lightweight substitute for the crash-recovery a service would give for free.
+- OpenRGB itself: run as a dependency (its own SDK server), not something we reimplement. Confirm whether OpenRGB can itself run headless/as-a-service at boot — check before assuming we need to babysit its process lifecycle too.
+- Config/animation profiles as data (JSON or TOML), not recompiled code — should be editable without a rebuild.
+- Later: a lightweight IPC surface (named pipe or local socket) for the game-takeover stretch goal, so an external process can push a "give me the lights for N seconds / until I release" request.
+
+**Hotplug:**
+- Windows: listen for `WM_DEVICECHANGE` (device arrival/removal) rather than polling `hidapi` enumeration on a timer.
+- Reconnect must restore the current animation state to the device, not just resume blindly — assume the device forgot everything (Synapse being closed can reset device state, and raw power-cycle definitely does).
+- Every device write path needs a "device is gone" failure mode that doesn't take down the whole service — isolate per-device I/O so one flaky USB port doesn't kill lighting on the others.
+
+## Phase plan
+
+**Phase 0 — scaffolding.** Repo layout, build system (CMake, since VS2026/MSBuild-only would be an odd choice for eventual OpenRGB interop code), OpenRGB installed locally and confirmed controlling keyboard + mouse manually via its own UI first, before writing any of our own code. Don't debug our client against an unverified OpenRGB setup.
+
+**Phase 1 — Leviathan probe.** *(harness built and validated; the Leviathan itself is not yet decoded)*
+- **Wireshark + USBPcap turned out to be unnecessary.** A Razer control interface holds its most recent transaction in the HID feature report, so polling `HidD_GetFeature` while Synapse drives a device recovers the frames Synapse is writing — no kernel capture driver, no reboot, no Wireshark. `occam_probe sniff` does this and is read-only. Keep USBPcap in reserve only for questions sampling cannot answer, such as exact ordering within an init sequence.
+- Capture one file per lighting state (solid color A, solid color B, built-in animation, off), then `occam_probe diff` two of them: offsets whose value sets do not overlap are the state encoding.
+- Corollary: **sniff with Synapse running, but query/replay with Synapse's Chroma effects stopped** — both write to the same buffer, so our reply reads get clobbered by Synapse's frames otherwise.
+- Validate by replaying the isolated payload against the real device, independent of Synapse.
+- Findings are documented in `docs/razer-protocol.md` and `docs/environment.md`.
+
+**Phase 2 — controller core.** Device abstraction interface (`IRgbDevice` or similar) with two implementations: OpenRGB-backed (keyboard/mouse) and direct-HID (Leviathan). One ambient animation (breathing or wave) driving all `ambient`-participating devices in sync, plus one reactive effect (simple flash-on-input is fine to start) respecting per-device `reactive` participation. Nail down the config schema for per-device participation here — it's a foundational piece, not a later polish pass.
+
+**Phase 3 — hotplug hardening.** Simulate KVM switching (physically or via `devcon`/Device Manager disable-enable) and confirm clean recovery for keyboard and mouse.
+
+**Phase 4 — packaging.** Scheduled Task install/uninstall (run-at-logon, restart-on-failure), config location under `%PROGRAMDATA%` or similar, and a documented path to remove Synapse entirely.
+
+**Phase 5 (stretch) — game takeover.** IPC surface + a demo integration.
+
+## Efficiency guardrails
+
+- No animation tick loop running faster than needed. Cap frame rate; sleep between frames rather than spinning.
+- No per-frame heap allocation in the animation hot path.
+- No polling where a callback/notification exists (OpenRGB hotplug events, Windows device notifications).
+- Profile before optimizing, but keep the above as defaults from the start rather than retrofitting.
+
+## Open questions to resolve early
+
+- ~~Does the Leviathan V2 Pro expose RGB control over the same USB interface as audio, or a separate HID interface?~~ **Answered: a separate one.** It is a USB composite device — `MI_00` SFU/firmware, `MI_01` MEDIA (the audio function), `MI_04` a plain HID collection, and `MI_05` splitting into `COL01` (vendor-defined usage page) and `COL02` (consumer control). Lighting will be on `MI_05 COL01`; Razer control traffic always lives on a vendor-defined usage page. Still to confirm once the device is awake: that it exposes a 91-byte feature report and opens read/write.
+- Can OpenRGB run headless and be installed as its own boot-time service, or do we need to manage its process lifecycle ourselves? **Still open** — OpenRGB is not installed yet.
+- Confirm OpenRGB's SDK client protocol version compatibility before writing our C++ client — pin to a specific OpenRGB release rather than tracking master. **Still open**, blocked on the same.
+- **New:** Windows denies write access (`ERROR_ACCESS_DENIED`) to the Ornata's control interface, because it treats those collections as the system keyboard. OpenRGB handles this itself, so it does not block the plan — but it does mean direct-HID is not a fallback for the keyboard, and the probe harness cannot be pointed at it.
