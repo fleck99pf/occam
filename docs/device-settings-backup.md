@@ -22,10 +22,6 @@ Re-read any time with `python -m occam_probe identify --pid <pid>`.
 
 ## Basilisk V3 pointer settings
 
-Confirmed **persisted to the device** — reading with `varstore=0x01`, which is
-the mouse's own flash, returns the same values as the live state. These survive
-uninstalling every piece of Razer software.
-
 ```
 current DPI    : 1600 x 1600
 polling rate   : 500 Hz
@@ -37,8 +33,37 @@ DPI stages     : 5 configured, currently on stage 3
     stage 5: 6400 x 6400
 ```
 
-Note 500 Hz is not the factory default, so it was a deliberate choice worth
-keeping.
+**Neither value is a default, and both are deliberate:**
+
+- **1600 DPI** because 400 felt sluggish for day-to-day work.
+- **500 Hz, deliberately not 1000 Hz.** This machine is used with
+  [Parsec](https://parsec.app/), which does not filter or coalesce mouse input —
+  a 1000 Hz mouse floods the network with input events during a remote session.
+  500 Hz is a bandwidth compromise, not a performance concession.
+
+Do not "restore" the polling rate to 1000 Hz on the assumption that higher is
+better. It would regress remote sessions.
+
+### Persistence status — not uniform
+
+**DPI and DPI stages: confirmed persisted.** Reading with `varstore=0x01`, the
+mouse's own flash, returns the same values as the live state.
+
+**Polling rate: NOT confirmed.** Its command (`class=0x00 id=0x85`) takes no
+varstore parameter, so there is no way to ask what is stored versus what is
+merely active — the read above reflects the live value only. It is probably a
+device-level setting held in flash, but that is an assumption.
+
+Verify empirically after Razer software is removed and the machine has rebooted:
+
+```
+python -m occam_probe query --pid 0x0099 --class 0x00 --id 0x85 --args "00" --size 0x01 --tid 0x3F
+```
+
+A reply of `args=02` means 500 Hz survived. `args=01` means it reverted to
+1000 Hz, in which case it needs setting again — and with Synapse gone that means
+either temporarily reinstalling it or implementing the set command
+(`class=0x00 id=0x0A`), which is otherwise out of scope.
 
 Onboard profile slots are labelled by colour in Synapse; these were saved to the
 **red** slot. The colour is only a slot label — the mouse's profile indicator
