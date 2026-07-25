@@ -187,7 +187,7 @@ def cmd_identify(args: argparse.Namespace) -> int:
             report = RazerReport(command_class=cls, command_id=cid,
                                  data_size=size, transaction_id=tid)
             try:
-                with RazerDevice(path, settle=args.settle) as dev:
+                with RazerDevice(path, buffer_size, settle=args.settle) as dev:
                     reply = dev.send(report)
             except OSError:
                 continue
