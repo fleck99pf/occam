@@ -12,6 +12,7 @@ is just how to build and run things.
 ```
 src/app/                     the always-on controller (C++)
 tools/leviathan_probe/       dev-time USB/HID probe harness (Python)
+tools/openrgb_probe/         dev-time OpenRGB SDK inspector (Python)
 docs/                        environment and protocol findings
 scripts/build.cmd            configure + build without opening the IDE
 ```
@@ -54,14 +55,32 @@ stop Synapse's Chroma effects before using it — otherwise the two fight over t
 same buffer. See [docs/razer-protocol.md](docs/razer-protocol.md) for why, and
 for the full decoding procedure.
 
+## The OpenRGB inspector
+
+Read-only. Confirms which devices the SDK server claims and which protocol
+version to build the C++ client against.
+
+```
+cd tools\openrgb_probe
+python -m orgb_probe list
+python -m orgb_probe list --modes
+```
+
+It exits non-zero if either target device is missing or lacks a Direct mode, so
+it doubles as a pre-flight check for Phase 2.
+
 ## Status
 
-- **Phase 0 — scaffolding:** done, apart from installing OpenRGB and confirming
-  it drives the keyboard and mouse. That is the next prerequisite.
+- **Phase 0 — scaffolding:** done. OpenRGB is installed as a service and confirmed
+  driving the keyboard and mouse, both in Direct mode.
 - **Phase 1 — Leviathan probe:** harness built and validated against live Synapse
   traffic. The Leviathan itself is not yet decoded — it powers off and leaves the
-  USB bus when idle, and was unavailable during the session that built the tools.
+  USB bus when idle, and has been unavailable since the tools were built.
 - **Phases 2-5:** not started.
+
+> **Do not uninstall Synapse yet.** It is the only thing that can drive the
+> Leviathan, and the probe decodes the protocol by watching it do so. See the
+> note under Phase 4 in [CLAUDE.md](CLAUDE.md).
 
 Findings so far are in [docs/environment.md](docs/environment.md) and
 [docs/razer-protocol.md](docs/razer-protocol.md).

@@ -86,6 +86,8 @@ The Leviathan is not on the KVM, but **it is not always connected either**: obse
 
 **Phase 4 — packaging.** Scheduled Task install/uninstall (run-at-logon, restart-on-failure), config location under `%PROGRAMDATA%` or similar, and a documented path to remove Synapse entirely.
 
+> **Do not uninstall Synapse/Chroma before Phase 1 is finished.** Synapse is the only thing that knows how to drive the Leviathan, and the probe works by observing Synapse drive it. Removing it first destroys the sole source of ground truth for a device nothing else supports. Correct order: capture the Leviathan's states with Synapse running → decode → stop Synapse's Chroma service and confirm our own replay drives the device → *then* uninstall. Until then, if OpenRGB and Chroma fighting over the keyboard and mouse is irritating, turn off Chroma's effects for just those two devices in Synapse rather than removing it.
+
 **Phase 5 (stretch) — game takeover.** IPC surface + a demo integration.
 
 ## Efficiency guardrails
@@ -98,6 +100,7 @@ The Leviathan is not on the KVM, but **it is not always connected either**: obse
 ## Open questions to resolve early
 
 - ~~Does the Leviathan V2 Pro expose RGB control over the same USB interface as audio, or a separate HID interface?~~ **Answered: a separate one.** It is a USB composite device — `MI_00` SFU/firmware, `MI_01` MEDIA (the audio function), `MI_04` a plain HID collection, and `MI_05` splitting into `COL01` (vendor-defined usage page) and `COL02` (consumer control). Lighting will be on `MI_05 COL01`; Razer control traffic always lives on a vendor-defined usage page. Still to confirm once the device is awake: that it exposes a 91-byte feature report and opens read/write.
-- Can OpenRGB run headless and be installed as its own boot-time service, or do we need to manage its process lifecycle ourselves? **Still open** — OpenRGB is not installed yet.
-- Confirm OpenRGB's SDK client protocol version compatibility before writing our C++ client — pin to a specific OpenRGB release rather than tracking master. **Still open**, blocked on the same.
-- **New:** Windows denies write access (`ERROR_ACCESS_DENIED`) to the Ornata's control interface, because it treats those collections as the system keyboard. OpenRGB handles this itself, so it does not block the plan — but it does mean direct-HID is not a fallback for the keyboard, and the probe harness cannot be pointed at it.
+- ~~Can OpenRGB run headless and be installed as its own boot-time service?~~ **Answered: yes.** It is installed and running as an Automatic Windows service under `LocalSystem`, SDK server on `6742`, with both target devices claimed and in Direct mode. We do not manage its lifecycle — it is an ordinary service dependency.
+- ~~Confirm OpenRGB's SDK client protocol version before writing our C++ client.~~ **Answered: protocol version 4.** Request 4 and refuse to run against a server offering less rather than degrading silently — the controller-data blob's layout changes between versions, so a mismatched parser reads garbage instead of failing cleanly.
+- **New:** Windows denies write access (`ERROR_ACCESS_DENIED`) to the Ornata's control interface, because it treats those collections as the system keyboard. OpenRGB drives that exact same interface only because its service runs as `LocalSystem`. Since our controller runs as a logon-time Scheduled Task in the user's session, **direct HID is not available as a keyboard fallback at all** — going through OpenRGB is the only option short of running elevated. The probe harness cannot be pointed at the Ornata either.
+- **New:** the OpenRGB SDK server binds `0.0.0.0:6742` with no authentication. No inbound firewall rule exists today so it is not LAN-reachable, but `--server-host 127.0.0.1` on the service's binary path would close it off permanently. Nothing here needs it off-box.

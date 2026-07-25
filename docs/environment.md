@@ -14,7 +14,7 @@ after any hardware change rather than trusting this file blindly.
 | Windows SDK | 10.0.19041 / 22000 / 22621 / 26100 |
 | Python | 3.14.4 |
 | Git | installed |
-| OpenRGB | **not installed** — Phase 0 prerequisite, still outstanding |
+| OpenRGB | installed as an **Automatic Windows service** running as `LocalSystem`, `C:\Program Files\OpenRGB\OpenRGB.exe`; SDK server listening on `6742` |
 | Wireshark / USBPcap | **not installed** — and, per the findings below, probably not needed |
 
 `scripts\build.cmd` locates VS via `vswhere`, runs `vcvars64.bat`, and puts the
@@ -41,13 +41,20 @@ A 91-byte feature report is the signature of a Razer control interface: the
 90-byte Razer frame plus the leading HID report-id byte. Nothing else on these
 devices uses that size, which is what `find_control_interfaces()` keys on.
 
-### Access denied on the keyboard
+### Access denied on the keyboard, and why OpenRGB gets around it
 
 Windows refuses write access to HID collections it treats as the system keyboard
 or mouse. That is why the Ornata's control interface cannot be opened read/write
-by an ordinary process. This does not block the plan — the keyboard is driven
-through OpenRGB, which deals with this itself — but it does mean the probe
-harness cannot be pointed at the Ornata.
+by an ordinary process, and why the probe harness cannot be pointed at it.
+
+OpenRGB drives that *same* interface — its reported location for the Ornata is
+`HID#VID_1532&PID_025D&MI_02`, byte for byte the collection that denied us
+access. The difference is that the OpenRGB service runs as `LocalSystem`.
+
+This is a load-bearing detail for Phase 2: the controller runs as a normal
+logon-time Scheduled Task in the user's session, so it **cannot** fall back to
+direct HID for the keyboard. Going through OpenRGB is not a convenience there,
+it is the only option short of running our own process elevated.
 
 ### The Leviathan leaves the USB bus
 
@@ -73,6 +80,57 @@ standards-based lighting path that exists independently of both Razer and
 OpenRGB, and may be worth revisiting if the OpenRGB dependency ever becomes
 annoying.
 
+## OpenRGB
+
+Server protocol version **4**. Enumerated with `python -m orgb_probe list`.
+
+| # | Device | Type | LEDs | Zones | Direct mode |
+|---|---|---|---|---|---|
+| 0 | Dell G Series LED Controller | keyboard | **0** | none | no |
+| 1 | Razer Ornata Chroma V2 | keyboard | 132 | `Keyboard` 6x22 matrix | yes |
+| 2 | Alienware AW3423DWF | monitor | 3 | `Logo`, `Number`, `Power Button` | yes |
+| 3 | Razer Basilisk V3 | mouse | 11 | `Logo`, `Scroll Wheel`, `LED Strip` (9, linear) | yes |
+
+Both target devices are present and both expose **Direct** mode, which is the
+mode an external animation engine needs — without it every frame would be a mode
+change, too slow for a tick loop and liable to be persisted to device flash.
+
+The Ornata's 6x22 matrix is a genuine per-key addressable grid, so the reactive
+ripple effect described in CLAUDE.md is achievable as literally specified. The
+Basilisk's 11 LEDs are three zones, so its reactive cue would have to be a
+flash/pulse — which is why it defaults to `ambient` only.
+
+### The two non-Razer devices
+
+Neither is part of the plan; recorded so they are not rediscovered later.
+
+- **Dell G Series LED Controller** (`VID_187C&PID_0550`) — almost certainly the
+  Alienware desktop's internal lighting. OpenRGB reports **zero LEDs** and no
+  Direct mode, so there is nothing addressable to drive. Nothing to decide here.
+- **Alienware AW3423DWF** (`VID_187C&PID_100E`) — the monitor's three accent
+  LEDs, with Direct mode. Technically drivable. If it is ever added, it should
+  **not** share the 30-60fps ambient tick: monitor lighting over HID is typically
+  rate-limited, and pushing frames at that rate risks lag or flicker. It would
+  need per-device update-rate limiting, which the engine does not have yet.
+
+Because effect participation is config-driven, adding either later costs a config
+entry rather than a rebuild. Neither is worth designing around now.
+
+### SDK server exposure
+
+The SDK server binds `0.0.0.0:6742` — all interfaces, no authentication. There is
+currently **no inbound firewall rule for OpenRGB**, so it is not actually
+reachable from the LAN today; the exposure would begin the moment something adds
+an allow rule. Binding it to loopback closes that off for good: add
+`--server-host 127.0.0.1` to the service's binary path. Nothing in this project
+needs it reachable off-box.
+
+Note also that the service runs as `LocalSystem` and therefore reads
+`LocalSystem`'s profile, not the user's. `%APPDATA%\OpenRGB\OpenRGB.json` belongs
+to the GUI run interactively and contains no `Server` section — so the service is
+running on defaults, and **settings changed in the GUI will not necessarily apply
+to the service**. Worth remembering before concluding a setting "did not work".
+
 ## Open questions from CLAUDE.md
 
 **Does the Leviathan expose RGB over the audio interface or a separate one?**
@@ -83,7 +141,13 @@ and `MI_05`, which splits into `COL01` (vendor-defined usage page) and `COL02`
 usage page is where Razer control traffic always lives. Capability details for
 that collection still need to be read back while the device is awake.
 
-**Can OpenRGB run headless / as a boot service?** Not yet investigated —
-OpenRGB is not installed. Still open.
+**Can OpenRGB run headless / as a boot service?** Yes — answered. It is installed
+and running exactly that way (Automatic service, `LocalSystem`), with the SDK
+server up and both target devices claimed. We do not need to manage its process
+lifecycle; treat it as an ordinary service dependency.
 
-**OpenRGB SDK protocol version to pin against?** Still open, blocked on the same.
+**OpenRGB SDK protocol version to pin against?** Version **4**, which is what the
+installed server negotiates. The C++ client should request 4 and refuse to run
+against a server offering less rather than silently degrading: the layout of the
+controller-data blob changes between versions, so a mismatched parser reads
+garbage instead of failing cleanly.
