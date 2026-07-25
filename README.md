@@ -47,13 +47,18 @@ python -m occam_probe sniff      --pid 0x0099 --seconds 10 --out a.jsonl
 python -m occam_probe analyze    a.jsonl              # which bytes move
 python -m occam_probe diff       a.jsonl b.jsonl      # which bytes encode the difference
 python -m occam_probe query      --pid 0x0099 --class 0x0F --id 0x03 --args "00 ff"
+python -m occam_probe set-color  --pid 0x0548 --rgb ff0000   # drive the soundbar
 ```
 
-`sniff` is read-only: it polls the device's feature report to observe what
-Synapse is writing, and never writes anything itself. `query` does write, so
-stop Synapse's Chroma effects before using it — otherwise the two fight over the
-same buffer. See [docs/razer-protocol.md](docs/razer-protocol.md) for why, and
-for the full decoding procedure.
+`enumerate`, `sniff` and `analyze` are read-only. `sniff` polls the device's
+feature report to observe what Synapse is writing and never writes itself; it
+reports observed write count and interval alongside distinct payloads, because a
+device refreshed with unchanging content looks idle if you only count the latter.
+
+`query` and `set-color` do write. Synapse must be stopped first — a static effect
+is not enough, it reasserts every five seconds regardless. See
+[docs/razer-protocol.md](docs/razer-protocol.md) for the frame layout and the
+full decoding procedure.
 
 ## The OpenRGB inspector
 
@@ -73,16 +78,16 @@ it doubles as a pre-flight check for Phase 2.
 
 - **Phase 0 — scaffolding:** done. OpenRGB is installed as a service and confirmed
   driving the keyboard and mouse, both in Direct mode.
-- **Phase 1 — Leviathan probe:** harness built and validated against live Synapse
-  traffic. The Leviathan's LED frame is **decoded** — it speaks the Razer protocol
-  at a 64-byte frame size on `MI_04`, carrying 14 RGB triples. Replaying a frame
-  to prove we can drive it is the one remaining step. Note the soundbar powers
-  off and leaves the USB bus when idle, so it must be awake to work on.
-- **Phases 2-5:** not started.
+- **Phase 1 — Leviathan probe: done.** The soundbar's LED protocol is decoded and
+  we can drive it — it speaks the Razer protocol at a 64-byte frame size on
+  `MI_04`, two rows of 15 RGB LEDs. Confirmed by writing a colour and watching
+  the device change. Note it powers off and leaves the USB bus when idle, so it
+  must be awake to work on.
+- **Phases 2-5:** not started. Phase 2 (controller core) is next.
 
-> **Do not uninstall Synapse yet.** It is the only thing that can drive the
-> Leviathan, and the probe decodes the protocol by watching it do so. See the
-> note under Phase 4 in [CLAUDE.md](CLAUDE.md).
+Synapse is now safe to uninstall — and is in fact required to go before Phase 2
+can drive the Leviathan, since it overwrites the device every five seconds and
+has no idle configuration.
 
 Findings so far are in [docs/environment.md](docs/environment.md) and
 [docs/razer-protocol.md](docs/razer-protocol.md).

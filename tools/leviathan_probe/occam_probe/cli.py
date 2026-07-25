@@ -15,6 +15,11 @@ from .device import (COMMON_TRANSACTION_IDS, RazerDevice, describe_candidates,
 from .razer import RAZER_VID, STATUS_SUCCESS, RazerReport
 
 # Devices we own (CLAUDE.md, "Hardware inventory"). Used only to label output.
+# The Leviathan's LED frame, decoded in docs/razer-protocol.md.
+LEVIATHAN_LED_CLASS = 0x0F
+LEVIATHAN_LED_ID = 0x03
+LEVIATHAN_LEDS_PER_ROW = 15
+
 KNOWN_PIDS = {
     0x0548: "Leviathan V2 Pro (soundbar)",
     0x025D: "Ornata V2 (keyboard)",
@@ -225,7 +230,7 @@ def cmd_sniff(args: argparse.Namespace) -> int:
     print(f"polling {args.seconds:.1f}s every {args.interval * 1000:.0f}ms "
           f"(read-only; nothing is written to the device)\n")
 
-    observations = sniff.poll(
+    observations, stats = sniff.poll(
         path,
         buffer_size,
         duration=args.seconds,
@@ -234,11 +239,67 @@ def cmd_sniff(args: argparse.Namespace) -> int:
         on_observation=lambda o: print(f"  {o.describe()}"),
     )
 
-    print(f"\n{len(observations)} distinct frame(s).")
+    print(f"\n{stats.describe()}")
     if args.out:
         sniff.write_jsonl(observations, args.out)
         print(f"written to {args.out}")
     return 0
+
+
+def cmd_set_color(args: argparse.Namespace) -> int:
+    """Drive the Leviathan directly: write a solid colour to every LED.
+
+    Uses the frame layout decoded in docs/razer-protocol.md. This writes to the
+    device, so Synapse must not be animating it -- setting a static effect in
+    Synapse is enough, it goes quiet on its own.
+    """
+    selected = _select_interface(args)
+    if selected is None:
+        return 1
+    path, buffer_size = selected
+
+    try:
+        rgb = bytes.fromhex(args.rgb)
+    except ValueError:
+        print(f"--rgb must be six hex digits, got {args.rgb!r}", file=sys.stderr)
+        return 1
+    if len(rgb) != 3:
+        print(f"--rgb must be six hex digits (RRGGBB), got {args.rgb!r}",
+              file=sys.stderr)
+        return 1
+
+    rows = [int(r) for r in args.rows.split(",")]
+    print(f"path: {path}")
+    print(f"writing R={rgb[0]:02x} G={rgb[1]:02x} B={rgb[2]:02x} "
+          f"to {args.leds} LEDs on row(s) {rows}, transaction id 0x{args.tid:02X}\n")
+
+    failures = 0
+    with RazerDevice(path, buffer_size, settle=args.settle) as dev:
+        for row in rows:
+            frame_args = (bytes([0x00, 0x00, row, 0x00, args.leds - 1])
+                          + rgb * args.leds)
+            report = RazerReport(
+                command_class=LEVIATHAN_LED_CLASS,
+                command_id=LEVIATHAN_LED_ID,
+                arguments=frame_args,
+                data_size=len(frame_args),
+                transaction_id=args.tid,
+            )
+            try:
+                reply = dev.send(report)
+            except OSError as exc:
+                print(f"  row {row}: write failed: {exc.strerror or exc}")
+                failures += 1
+                continue
+
+            assert reply is not None
+            ok = reply.status == STATUS_SUCCESS and reply.crc_ok
+            print(f"  row {row}: {reply.status_name}"
+                  f"{'' if reply.crc_ok else ' [bad-crc]'}")
+            if not ok:
+                failures += 1
+
+    return 1 if failures else 0
 
 
 def cmd_analyze(args: argparse.Namespace) -> int:
@@ -323,6 +384,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_sniff.add_argument("--out", default=None,
                          help="write observations to this .jsonl file for diffing")
     p_sniff.set_defaults(func=cmd_sniff)
+
+    p_set = sub.add_parser(
+        "set-color",
+        help="drive the Leviathan: write a solid colour to every LED")
+    add_target_args(p_set)
+    p_set.add_argument("--rgb", required=True,
+                       help="colour as six hex digits, e.g. ff0000 for red")
+    p_set.add_argument("--rows", default="0,1",
+                       help="comma-separated row indices (default: 0,1 -- both)")
+    p_set.add_argument("--leds", type=int, default=LEVIATHAN_LEDS_PER_ROW,
+                       help=f"LEDs per row (default: {LEVIATHAN_LEDS_PER_ROW})")
+    p_set.add_argument("--tid", type=lambda s: int(s, 0), default=0x1F,
+                       help="transaction id (default: 0x1F)")
+    p_set.set_defaults(func=cmd_set_color)
 
     p_analyze = sub.add_parser(
         "analyze", help="report which byte offsets move within one capture")

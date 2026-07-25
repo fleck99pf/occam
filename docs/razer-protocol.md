@@ -79,8 +79,34 @@ Basilisk: every transaction id appeared to fail, because each read returned a
 valid, CRC-correct `class=0x0F id=0x03` lighting frame from Synapse instead of
 the expected reply.
 
-So: **sniff** with Synapse running, but **query and replay** with Synapse's
-Chroma effects stopped.
+So: **sniff** with Synapse running, but **query and replay** with Synapse
+genuinely stopped.
+
+### Synapse never goes idle, even on a static effect
+
+Setting a static colour in Synapse does **not** stop it writing. Measured on the
+Leviathan: Synapse re-sends its state as a burst of two frames — one per row,
+about 15ms apart — **every 5.0 seconds**, indefinitely. A colour we write is
+therefore held for at most five seconds before Synapse overwrites it.
+
+This is easy to misread, and the sniffer used to encourage the mistake: it
+reports *distinct payloads*, and a device being rewritten with unchanging
+content collapses to a single distinct frame and looks idle. `sniff` now also
+reports the observed write count and interval, derived from transaction-id
+changes, so refresh traffic is visible:
+
+```
+925 polls over 12.0s, 3 write(s) observed, 3 distinct payload(s)
+  write interval: median 4998ms, min 15ms, max 4998ms
+```
+
+The consequence for Phase 2 is not subtle: our engine cannot coexist with
+Synapse on the same device. There is no "leave Synapse installed but idle"
+configuration — it must be stopped or uninstalled.
+
+It is also a useful efficiency datapoint. Razer's own software holds a static
+state at one refresh burst per five seconds, which is a reasonable target for our
+own "near-zero when static" behaviour.
 
 ## Worked example: Basilisk V3 (`0x0099`)
 
@@ -105,11 +131,11 @@ This is a mouse, not the target device, so the decode was not pursued further.
 It is recorded because it validates the whole pipeline — capture, parse, CRC,
 per-offset reduction — against real traffic.
 
-## Leviathan V2 Pro (`0x0548`) — decoded
+## Leviathan V2 Pro (`0x0548`) — decoded and driven
 
-The soundbar **does** speak the Razer protocol, at a 64-byte frame size, and its
-LED frames have been captured and decoded. It has not yet been *driven* by us —
-replay is the remaining step.
+The soundbar speaks the Razer protocol at a 64-byte frame size. Its LED frame is
+decoded, and **we have driven it**: writing a magenta frame turned the device
+magenta, visually confirmed. Phase 1 is complete.
 
 ### Which interface
 
@@ -135,35 +161,37 @@ the CRC check** at the 64-byte size, which is what confirms the layout.
 Argument block:
 
 ```
-arg[0..7]    header
-  arg[2]     0x00 or 0x01   toggles between frames -- bank or segment selector
-  arg[4]     0x0e           constant: 14, the LED count
-arg[8..49]   14 consecutive RGB triples, 42 bytes
+arg[0..1]    00 00
+arg[2]       row index: 0 or 1
+arg[3]       start column: 0
+arg[4]       stop column: 14
+arg[5..49]   15 RGB triples, 45 bytes, one per column
 ```
 
-`8 + 14*3 = 50`, which is exactly the declared `data_size`, so the argument block
-is fully accounted for with nothing left over.
+`5 + 15*3 = 50`, exactly the declared `data_size`, with nothing left over. Two
+rows of 15 gives **30 LEDs**, which matches the Leviathan V2 Pro's advertised
+zone count.
 
-The triple boundary is what pins the decode down. Bytes vary in *pairs* —
-`(9,10)`, `(12,13)`, `(18,19)`, `(21,22)`, `(24,25)`, `(27,28)`, `(33,34)`,
-`(48,49)` — and every one of those pairs is the 2nd and 3rd byte of a triple
-starting at `arg[8]`. The first byte of each triple stayed zero throughout, which
-is simply the red channel sitting at 0 for the cyan-ish animation that happened
-to be running. A pair spacing of 3 with a consistent phase is not something an
-arbitrary layout produces.
+How the alignment was pinned down: with a solid colour set in Synapse, the
+argument block is a repeating 3-byte pattern, and a repeating period of 3 leaves
+the *phase* ambiguous — `arg[5]`, `arg[6]` and `arg[7]` are all plausible
+starts. Only `arg[5]` divides the remaining 45 bytes into a whole number of
+triples with zero bytes left over. With the device set to **static green**, the
+triples at that alignment read `00 ff 00`, which fixes the channel order as
+**R, G, B**.
 
-**Confirmed:** frame size, field layout, CRC, command class/id, LED count, and
-the RGB triple stride. **Inferred, not yet proven:** channel order within each
-triple (R,G,B assumed), and the meaning of `arg[2]`. Two banks of 14 would give
-28 LEDs, which is close to the device's advertised count, but that is a guess
-until a frame is captured with `arg[2]` correlated against a known physical LED.
+That alignment also explains the header, which the alternatives left as
+unaccounted-for bytes: `arg[3]=0` and `arg[4]=14` are the first and last column
+written, and `arg[2]` is the row. The byte seen toggling `0`/`1` between
+consecutive frames is Synapse writing row 0 then row 1 — visible directly in a
+capture, where two frames 15ms apart differ only in `arg[2]`.
 
-### Remaining work
+**Verified by driving the device:** writing `ff 00 ff` to all 15 columns of both
+rows turned the soundbar magenta. Writes are accepted with `status=success`, and
+reading the frame back returns our own bytes.
 
-Replay. Stop Synapse's Chroma service, then write a frame with known colours —
-all 14 triples set to `ff 00 00` — and confirm the soundbar turns red. That
-settles the channel order and proves we can drive it. Until that is done, this is
-a decode of what Synapse sends, not a demonstrated ability to control the device.
+Note that Synapse reasserts its own state every five seconds (see above), so a
+written colour reverts unless Synapse is stopped or we keep rewriting.
 
 ### Procedure for capturing a new state
 

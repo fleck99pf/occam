@@ -20,8 +20,8 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass
-from typing import Callable, Iterator
+from dataclasses import dataclass, field
+from typing import Callable
 
 from .device import RazerDevice
 from .razer import RazerReport
@@ -57,6 +57,46 @@ class Observation:
         return f"[{self.monotonic:7.3f}s] {self.report.describe()}"
 
 
+@dataclass
+class PollStats:
+    """How much traffic was seen, as opposed to how much of it was distinct.
+
+    Distinct-frame count alone is actively misleading: a device being rewritten
+    with identical content every few seconds looks idle if you only count
+    distinct payloads. Writes are counted from transaction-id changes, which
+    increment once per command the device accepts from anyone.
+    """
+
+    polls: int = 0
+    writes: int = 0
+    distinct: int = 0
+    duration: float = 0.0
+    write_times: list[float] = field(default_factory=list)
+
+    @property
+    def writes_per_second(self) -> float:
+        return self.writes / self.duration if self.duration else 0.0
+
+    def describe(self) -> str:
+        lines = [
+            f"{self.polls} polls over {self.duration:.1f}s, "
+            f"{self.writes} write(s) observed, {self.distinct} distinct payload(s)"
+        ]
+        if self.writes >= 2:
+            gaps = sorted(self.write_times[i] - self.write_times[i - 1]
+                          for i in range(1, len(self.write_times)))
+            median = gaps[len(gaps) // 2]
+            lines.append(f"  write interval: median {median * 1000:.0f}ms, "
+                         f"min {min(gaps) * 1000:.0f}ms, max {max(gaps) * 1000:.0f}ms")
+            if max(gaps) > 4 * median:
+                lines.append("  (bursty -- the small gaps are frames within one "
+                             "burst, the large ones between bursts)")
+        if self.writes and not self.distinct - 1:
+            lines.append("  payload never changed: something is refreshing the "
+                         "device with identical content, not sitting idle")
+        return "\n".join(lines)
+
+
 def _identity_key(raw: bytes) -> bytes:
     """Frame identity ignoring the transaction id, which increments per command.
 
@@ -72,10 +112,17 @@ def poll(path: str,
          interval: float = 0.01,
          ignore_transaction_id: bool = True,
          on_observation: Callable[[Observation], None] | None = None
-         ) -> list[Observation]:
-    """Poll the feature report for `duration` seconds, returning distinct frames."""
+         ) -> tuple[list[Observation], PollStats]:
+    """Poll the feature report for `duration` seconds.
+
+    Returns the distinct frames seen and a PollStats describing how much traffic
+    produced them -- the two are very different numbers when something is
+    refreshing the device with unchanging content.
+    """
     observations: list[Observation] = []
+    stats = PollStats()
     seen_last: bytes | None = None
+    prev_tid: int | None = None
     start = time.monotonic()
     seq = 0
 
@@ -87,6 +134,15 @@ def poll(path: str,
                 break
 
             body = dev.read_raw()
+            stats.polls += 1
+
+            # The transaction id increments once per accepted command, so a
+            # change means someone wrote, whether or not the payload differs.
+            if prev_tid is not None and body[1] != prev_tid:
+                stats.writes += 1
+                stats.write_times.append(elapsed)
+            prev_tid = body[1]
+
             key = _identity_key(body) if ignore_transaction_id else body
 
             if key == seen_last:
@@ -103,7 +159,9 @@ def poll(path: str,
 
             time.sleep(interval)
 
-    return observations
+    stats.duration = time.monotonic() - start
+    stats.distinct = len(observations)
+    return observations, stats
 
 
 def write_jsonl(observations: list[Observation], path: str) -> None:
