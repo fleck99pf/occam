@@ -1,8 +1,11 @@
 """Talking to a Razer control interface over HID feature reports.
 
-The exchange is always the same shape: SetFeature writes a 90-byte request,
-then after a short settle delay GetFeature reads the device's reply back out of
-the same buffer. The reply echoes the command class/id and carries a status byte.
+The exchange is always the same shape: SetFeature writes a request frame, then
+after a short settle delay GetFeature reads the device's reply back out of the
+same buffer. The reply echoes the command class/id and carries a status byte.
+
+Report size varies by device -- see razer.py. It is discovered from the HID
+descriptor rather than assumed, so a device is never probed at the wrong size.
 """
 
 from __future__ import annotations
@@ -11,10 +14,7 @@ import time
 from dataclasses import dataclass
 
 from . import winhid
-from .razer import REPORT_SIZE, RazerReport
-
-# 90-byte payload plus the leading HID report-ID byte.
-FEATURE_BUFFER_SIZE = REPORT_SIZE + 1
+from .razer import KNOWN_REPORT_SIZES, RazerReport
 
 # Razer devices disagree about which transaction id they answer on, and it is
 # not derivable from the descriptors. These are the values openrazer uses across
@@ -31,7 +31,7 @@ class RazerProtocolError(RuntimeError):
 
 @dataclass
 class ControlInterface:
-    """A HID collection that looks like it speaks the Razer report protocol."""
+    """A HID collection whose feature-report size matches a Razer control frame."""
 
     interface: winhid.HidInterface
 
@@ -39,32 +39,60 @@ class ControlInterface:
     def path(self) -> str:
         return self.interface.path
 
+    @property
+    def buffer_size(self) -> int:
+        """Feature buffer size including the leading report-id byte."""
+        return self.interface.feature_len
+
+    @property
+    def report_size(self) -> int:
+        """Frame size excluding the report-id byte."""
+        return self.buffer_size - 1
+
     def __str__(self) -> str:
-        return self.interface.describe()
+        return f"{self.interface.describe()}  report_size={self.report_size}"
 
 
 def find_control_interfaces(vendor_id: int, product_id: int | None = None
                             ) -> list[ControlInterface]:
-    """HID collections whose feature-report length matches a Razer control frame.
+    """HID collections whose feature-report length matches a known Razer frame.
 
-    A 91-byte feature report is the protocol's signature: 90 payload bytes plus
-    the report id. Nothing else on these devices uses that size.
+    The feature buffer is the frame plus one report-id byte, so a 90-byte device
+    reports 91 and a 64-byte device reports 65. Both are accepted: keying only on
+    91 is what previously made the Leviathan appear to have no control interface.
     """
+    accepted = {size + 1 for size in KNOWN_REPORT_SIZES}
     matches = [
         ControlInterface(iface)
         for iface in winhid.enumerate_interfaces(vendor_id, product_id)
-        if iface.feature_len == FEATURE_BUFFER_SIZE
+        if iface.feature_len in accepted
     ]
     # Prefer collections we can actually open for writing.
     matches.sort(key=lambda c: c.interface.open_error != 0)
     return matches
 
 
+def describe_candidates(vendor_id: int, product_id: int | None = None) -> str:
+    """Human-readable list of what `find_control_interfaces` rejected and why."""
+    lines = []
+    for iface in winhid.enumerate_interfaces(vendor_id, product_id):
+        if iface.feature_len == 0:
+            continue
+        known = iface.feature_len - 1 in KNOWN_REPORT_SIZES
+        note = "known Razer frame size" if known else "unrecognised frame size"
+        lines.append(f"  {iface.describe()}  -> {note}")
+    return "\n".join(lines) if lines else "  (no collection exposes a feature report)"
+
+
 class RazerDevice:
     """Open handle to one Razer control interface."""
 
-    def __init__(self, path: str, settle: float = DEFAULT_SETTLE):
+    def __init__(self, path: str, buffer_size: int, settle: float = DEFAULT_SETTLE):
+        if buffer_size < 2:
+            raise ValueError(f"implausible feature buffer size {buffer_size}")
         self.path = path
+        self.buffer_size = buffer_size
+        self.report_size = buffer_size - 1
         self.settle = settle
         self._handle = winhid.open_device(path, writable=True)
 
@@ -82,10 +110,10 @@ class RazerDevice:
     def read_raw(self) -> bytes:
         """Read the feature report without writing first.
 
-        Returns the 90-byte payload with the report-id byte stripped. Used by the
-        sniffer to observe whatever transaction the device last handled.
+        Returns the frame with the report-id byte stripped. Used by the sniffer
+        to observe whatever transaction the device last handled.
         """
-        return winhid.get_feature(self._handle, FEATURE_BUFFER_SIZE)[1:]
+        return winhid.get_feature(self._handle, self.buffer_size)[1:]
 
     def send(self, report: RazerReport, read_reply: bool = True) -> RazerReport | None:
         """Write a request; optionally read the reply back.
@@ -94,15 +122,15 @@ class RazerDevice:
         rejects the write, which is the normal signal that a transaction id or
         command is not supported.
         """
-        payload = report.to_bytes()
+        payload = report.to_bytes(self.report_size)
         winhid.set_feature(self._handle, b"\x00" + payload)
 
         if not read_reply:
             return None
 
         time.sleep(self.settle)
-        raw = winhid.get_feature(self._handle, FEATURE_BUFFER_SIZE)
-        body = raw[1:]  # strip the report id
-        if len(body) != REPORT_SIZE:
-            raise RazerProtocolError(f"short reply: {len(body)} bytes")
+        body = self.read_raw()
+        if len(body) != self.report_size:
+            raise RazerProtocolError(
+                f"short reply: {len(body)} bytes, expected {self.report_size}")
         return RazerReport.from_bytes(body)

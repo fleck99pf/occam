@@ -2,9 +2,14 @@
 
 ## Frame layout
 
-Razer peripherals take commands as 90-byte HID **feature reports**, written with
-`HidD_SetFeature` and read back with `HidD_GetFeature`. On Windows the buffer is
-91 bytes: a leading report-id byte (`0x00`) followed by the 90-byte frame.
+Razer peripherals take commands as HID **feature reports**, written with
+`HidD_SetFeature` and read back with `HidD_GetFeature`. On Windows the buffer
+carries a leading report-id byte (`0x00`) followed by the frame itself.
+
+**The frame size is not the same on every device.** The keyboard and mouse use
+90 bytes; the Leviathan V2 Pro uses 64. The field layout is identical, anchored
+to both ends of the frame — header at the front, CRC and reserved byte in the
+last two positions.
 
 | Offset | Field |
 |---|---|
@@ -15,13 +20,20 @@ Razer peripherals take commands as 90-byte HID **feature reports**, written with
 | 5 | data size |
 | 6 | command class |
 | 7 | command id |
-| 8..87 | arguments (80 bytes) |
-| 88 | CRC |
-| 89 | reserved |
+| 8 .. size-3 | arguments |
+| size-2 | CRC |
+| size-1 | reserved |
 
-The CRC is an XOR of bytes 2 through 87 inclusive — it deliberately excludes the
-status and transaction-id bytes at the front and the CRC and reserved bytes at
-the back.
+So the argument block is 80 bytes on a 90-byte device and 54 on the Leviathan,
+and the CRC sits at offset 88 or 62 respectively.
+
+The CRC is an XOR of bytes 2 through `size-3` inclusive — it deliberately
+excludes the status and transaction-id bytes at the front and the CRC and
+reserved bytes at the back.
+
+Assuming a fixed 90 is what initially made the Leviathan look as though it spoke
+some other protocol: the harness keyed on a 91-byte feature buffer, found none,
+and reported no control interface at all.
 
 Status values: `0x00` new command, `0x01` busy, `0x02` success, `0x03` failure,
 `0x04` timeout, `0x05` not supported.
@@ -93,19 +105,71 @@ This is a mouse, not the target device, so the decode was not pursued further.
 It is recorded because it validates the whole pipeline — capture, parse, CRC,
 per-offset reduction — against real traffic.
 
-## Leviathan V2 Pro (`0x0548`) — status
+## Leviathan V2 Pro (`0x0548`) — decoded
 
-Not yet decoded. The device dropped off the USB bus during this session (see
-[environment.md](environment.md)) before its control interface could be opened.
+The soundbar **does** speak the Razer protocol, at a 64-byte frame size, and its
+LED frames have been captured and decoded. It has not yet been *driven* by us —
+replay is the remaining step.
 
-What is known: it is a USB composite device whose lighting will be on `MI_05`
-`COL01`, the vendor-defined collection — not on the audio interface.
+### Which interface
 
-### Procedure when the device is awake
+Not the vendor-defined collection, as originally predicted. The control
+interface is **`MI_04`**:
+
+| Collection | Usage page | Feature buffer | Role |
+|---|---|---|---|
+| `MI_04` | `0x0001` / usage `0x03` | **65** | **lighting control** |
+| `MI_05 COL01` | `0xFF05` (vendor-defined) | 64 | `HidD_GetFeature` fails with `ERROR_INVALID_PARAMETER` |
+| `MI_05 COL02` | `0x000C` (consumer) | 0 | volume/media keys |
+
+The vendor-defined collection looked like the obvious candidate and is the wrong
+one — worth remembering, since that heuristic holds on the mouse and keyboard.
+
+### The LED frame
+
+Every frame observed while Synapse animated the device was identical in
+structure: `command_class=0x0F`, `command_id=0x03`, `data_size=50`, `status=0x02`,
+`remaining=0`, `protocol_type=0`, `reserved=0`. **All 202 captured frames pass
+the CRC check** at the 64-byte size, which is what confirms the layout.
+
+Argument block:
+
+```
+arg[0..7]    header
+  arg[2]     0x00 or 0x01   toggles between frames -- bank or segment selector
+  arg[4]     0x0e           constant: 14, the LED count
+arg[8..49]   14 consecutive RGB triples, 42 bytes
+```
+
+`8 + 14*3 = 50`, which is exactly the declared `data_size`, so the argument block
+is fully accounted for with nothing left over.
+
+The triple boundary is what pins the decode down. Bytes vary in *pairs* —
+`(9,10)`, `(12,13)`, `(18,19)`, `(21,22)`, `(24,25)`, `(27,28)`, `(33,34)`,
+`(48,49)` — and every one of those pairs is the 2nd and 3rd byte of a triple
+starting at `arg[8]`. The first byte of each triple stayed zero throughout, which
+is simply the red channel sitting at 0 for the cyan-ish animation that happened
+to be running. A pair spacing of 3 with a consistent phase is not something an
+arbitrary layout produces.
+
+**Confirmed:** frame size, field layout, CRC, command class/id, LED count, and
+the RGB triple stride. **Inferred, not yet proven:** channel order within each
+triple (R,G,B assumed), and the meaning of `arg[2]`. Two banks of 14 would give
+28 LEDs, which is close to the device's advertised count, but that is a guess
+until a frame is captured with `arg[2]` correlated against a known physical LED.
+
+### Remaining work
+
+Replay. Stop Synapse's Chroma service, then write a frame with known colours —
+all 14 triples set to `ff 00 00` — and confirm the soundbar turns red. That
+settles the channel order and proves we can drive it. Until that is done, this is
+a decode of what Synapse sends, not a demonstrated ability to control the device.
+
+### Procedure for capturing a new state
 
 1. Wake the soundbar and keep audio playing so it stays enumerated.
-2. `python -m occam_probe enumerate --pid 0x0548 --paths` — confirm a 91-byte
-   feature report exists and note whether it opens read/write.
+2. `python -m occam_probe enumerate --pid 0x0548 --paths` — confirm `MI_04` is
+   present with a 65-byte feature buffer.
 3. With Synapse driving it, capture one state per file:
    ```
    python -m occam_probe sniff --pid 0x0548 --seconds 15 --out captures/red.jsonl

@@ -74,8 +74,10 @@ it doubles as a pre-flight check for Phase 2.
 - **Phase 0 — scaffolding:** done. OpenRGB is installed as a service and confirmed
   driving the keyboard and mouse, both in Direct mode.
 - **Phase 1 — Leviathan probe:** harness built and validated against live Synapse
-  traffic. The Leviathan itself is not yet decoded — it powers off and leaves the
-  USB bus when idle, and has been unavailable since the tools were built.
+  traffic. The Leviathan's LED frame is **decoded** — it speaks the Razer protocol
+  at a 64-byte frame size on `MI_04`, carrying 14 RGB triples. Replaying a frame
+  to prove we can drive it is the one remaining step. Note the soundbar powers
+  off and leaves the USB bus when idle, so it must be awake to work on.
 - **Phases 2-5:** not started.
 
 > **Do not uninstall Synapse yet.** It is the only thing that can drive the

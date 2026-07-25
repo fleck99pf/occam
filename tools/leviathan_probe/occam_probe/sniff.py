@@ -42,6 +42,7 @@ class Observation:
             "seq": self.seq,
             "t": round(self.monotonic, 4),
             "repeats": self.repeats,
+            "report_size": len(self.raw),
             "command_class": self.report.command_class,
             "command_id": self.report.command_id,
             "transaction_id": self.report.transaction_id,
@@ -66,6 +67,7 @@ def _identity_key(raw: bytes) -> bytes:
 
 
 def poll(path: str,
+         buffer_size: int,
          duration: float,
          interval: float = 0.01,
          ignore_transaction_id: bool = True,
@@ -77,7 +79,7 @@ def poll(path: str,
     start = time.monotonic()
     seq = 0
 
-    with RazerDevice(path) as dev:
+    with RazerDevice(path, buffer_size) as dev:
         while True:
             now = time.monotonic()
             elapsed = now - start

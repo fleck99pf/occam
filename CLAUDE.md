@@ -73,7 +73,9 @@ The Leviathan is not on the KVM, but **it is not always connected either**: obse
 
 **Phase 0 — scaffolding.** Repo layout, build system (CMake, since VS2026/MSBuild-only would be an odd choice for eventual OpenRGB interop code), OpenRGB installed locally and confirmed controlling keyboard + mouse manually via its own UI first, before writing any of our own code. Don't debug our client against an unverified OpenRGB setup.
 
-**Phase 1 — Leviathan probe.** *(harness built and validated; the Leviathan itself is not yet decoded)*
+**Phase 1 — Leviathan probe.** *(harness built; Leviathan LED frame decoded from captured traffic — replay not yet demonstrated)*
+- **The Leviathan speaks the Razer protocol after all, at a 64-byte frame size rather than 90**, on interface `MI_04` — *not* the vendor-defined `MI_05 COL01`, which rejects `HidD_GetFeature`. Its LED frame is `class=0x0F id=0x03`, `data_size=50`, with `arg[4]=14` (LED count) and 14 RGB triples at `arg[8..49]`. All 202 captured frames pass CRC at that size. Remaining: replay a known colour to prove channel order and that we can drive it. Details in `docs/razer-protocol.md`.
+- Report size is per-device and must be read from the HID descriptor, never assumed. Hardcoding 90 is what made the Leviathan appear to have no control interface at all.
 - **Wireshark + USBPcap turned out to be unnecessary.** A Razer control interface holds its most recent transaction in the HID feature report, so polling `HidD_GetFeature` while Synapse drives a device recovers the frames Synapse is writing — no kernel capture driver, no reboot, no Wireshark. `occam_probe sniff` does this and is read-only. Keep USBPcap in reserve only for questions sampling cannot answer, such as exact ordering within an init sequence.
 - Capture one file per lighting state (solid color A, solid color B, built-in animation, off), then `occam_probe diff` two of them: offsets whose value sets do not overlap are the state encoding.
 - Corollary: **sniff with Synapse running, but query/replay with Synapse's Chroma effects stopped** — both write to the same buffer, so our reply reads get clobbered by Synapse's frames otherwise.

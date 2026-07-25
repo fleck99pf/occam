@@ -15,12 +15,11 @@ layout in razer.py rather than with the argument block alone.
 
 from __future__ import annotations
 
-from collections import defaultdict
 from dataclasses import dataclass, field
 
-from .razer import REPORT_SIZE
+from .razer import HEADER_SIZE, TRAILER_SIZE
 
-FIELD_NAMES = {
+HEADER_NAMES = {
     0: "status",
     1: "transaction_id",
     2: "remaining_hi",
@@ -29,21 +28,33 @@ FIELD_NAMES = {
     5: "data_size",
     6: "command_class",
     7: "command_id",
-    88: "crc",
-    89: "reserved",
 }
 
-# Offsets that change for reasons unrelated to lighting state, and would
-# otherwise dominate the report.
-UNINTERESTING = {1, 88}
 
+def field_name(offset: int, size: int) -> str:
+    """Name an offset within a frame of `size` bytes.
 
-def field_name(offset: int) -> str:
-    if offset in FIELD_NAMES:
-        return FIELD_NAMES[offset]
-    if 8 <= offset <= 87:
-        return f"arg[{offset - 8}]"
+    The trailer is anchored to the end of the frame, not to a fixed offset, so
+    this has to know the size -- the Leviathan's CRC is at 62, the mouse's at 88.
+    """
+    if offset in HEADER_NAMES:
+        return HEADER_NAMES[offset]
+    if offset == size - 2:
+        return "crc"
+    if offset == size - 1:
+        return "reserved"
+    if HEADER_SIZE <= offset < size - TRAILER_SIZE:
+        return f"arg[{offset - HEADER_SIZE}]"
     return f"byte[{offset}]"
+
+
+def uninteresting_offsets(size: int) -> set[int]:
+    """Offsets that change for reasons unrelated to lighting state.
+
+    The transaction id increments per command and the CRC follows the payload,
+    so both vary constantly and would otherwise bury the real signal.
+    """
+    return {1, size - 2}
 
 
 @dataclass
@@ -55,34 +66,39 @@ class CommandGroup:
     frames: list[bytes] = field(default_factory=list)
 
     @property
-    def key(self) -> tuple[int, int]:
-        return (self.command_class, self.command_id)
+    def key(self) -> tuple[int, int, int]:
+        return (self.command_class, self.command_id, self.size)
 
     @property
     def label(self) -> str:
-        return f"class=0x{self.command_class:02X} id=0x{self.command_id:02X}"
+        return (f"class=0x{self.command_class:02X} id=0x{self.command_id:02X} "
+                f"[{self.size}-byte frames]")
+
+    @property
+    def size(self) -> int:
+        return len(self.frames[0]) if self.frames else 0
 
     def values_at(self, offset: int) -> set[int]:
         return {frame[offset] for frame in self.frames}
 
     def varying_offsets(self, include_uninteresting: bool = False) -> list[int]:
-        offsets = []
-        for off in range(REPORT_SIZE):
-            if not include_uninteresting and off in UNINTERESTING:
-                continue
-            if len(self.values_at(off)) > 1:
-                offsets.append(off)
-        return offsets
+        skip = set() if include_uninteresting else uninteresting_offsets(self.size)
+        return [off for off in range(self.size)
+                if off not in skip and len(self.values_at(off)) > 1]
 
 
-def group_frames(records: list[dict]) -> dict[tuple[int, int], CommandGroup]:
-    """Bucket raw jsonl records by command class/id."""
-    groups: dict[tuple[int, int], CommandGroup] = {}
+def group_frames(records: list[dict]) -> dict[tuple[int, int, int], CommandGroup]:
+    """Bucket raw jsonl records by command class/id and frame size.
+
+    Size is part of the key so a capture that somehow mixes frame sizes produces
+    two clean groups rather than an index error partway through.
+    """
+    groups: dict[tuple[int, int, int], CommandGroup] = {}
     for rec in records:
         raw = bytes.fromhex(rec["raw"])
-        if len(raw) != REPORT_SIZE:
+        if len(raw) < HEADER_SIZE + TRAILER_SIZE:
             continue
-        key = (rec["command_class"], rec["command_id"])
+        key = (rec["command_class"], rec["command_id"], len(raw))
         group = groups.get(key)
         if group is None:
             group = CommandGroup(command_class=key[0], command_id=key[1])
@@ -107,29 +123,31 @@ def summarize(records: list[dict], include_uninteresting: bool = False) -> str:
     lines = []
     for key in sorted(groups):
         group = groups[key]
+        size = group.size
         lines.append(f"{group.label}   {len(group.frames)} frame(s)")
 
         varying = group.varying_offsets(include_uninteresting)
-        constant_args = [
-            off for off in range(8, 88)
-            if off not in varying and len(group.values_at(off)) == 1
-        ]
+        arg_range = range(HEADER_SIZE, size - TRAILER_SIZE)
 
         if varying:
             lines.append("  varying:")
             for off in varying:
-                lines.append(f"    {field_name(off):<12} @{off:<3} "
+                lines.append(f"    {field_name(off, size):<12} @{off:<3} "
                              f"{_format_values(group.values_at(off))}")
         else:
             lines.append("  varying: none")
 
-        nonzero_const = [off for off in constant_args
-                         if next(iter(group.values_at(off))) != 0]
+        nonzero_const = [
+            off for off in arg_range
+            if off not in varying
+            and len(group.values_at(off)) == 1
+            and next(iter(group.values_at(off))) != 0
+        ]
         if nonzero_const:
             lines.append("  constant non-zero arguments:")
             for off in nonzero_const:
                 value = next(iter(group.values_at(off)))
-                lines.append(f"    {field_name(off):<12} @{off:<3} {value:02x}")
+                lines.append(f"    {field_name(off, size):<12} @{off:<3} {value:02x}")
         lines.append("")
 
     return "\n".join(lines)
@@ -161,12 +179,14 @@ def compare(records_a: list[dict], records_b: list[dict],
 
     for key in shared:
         ga, gb = groups_a[key], groups_b[key]
+        size = ga.size
         lines.append(f"{ga.label}   {label_a}: {len(ga.frames)} frames, "
                      f"{label_b}: {len(gb.frames)} frames")
 
+        skip = uninteresting_offsets(size)
         disjoint, overlapping = [], []
-        for off in range(REPORT_SIZE):
-            if off in UNINTERESTING:
+        for off in range(size):
+            if off in skip:
                 continue
             va, vb = ga.values_at(off), gb.values_at(off)
             if va == vb:
@@ -177,13 +197,13 @@ def compare(records_a: list[dict], records_b: list[dict],
             lines.append("  distinguishing (value sets do not overlap) "
                          "-- most likely the state encoding:")
             for off, va, vb in disjoint:
-                lines.append(f"    {field_name(off):<12} @{off:<3} "
+                lines.append(f"    {field_name(off, size):<12} @{off:<3} "
                              f"{label_a}={_format_values(va)}  |  "
                              f"{label_b}={_format_values(vb)}")
         if overlapping:
             lines.append("  differing but overlapping (probably animation phase):")
             for off, va, vb in overlapping:
-                lines.append(f"    {field_name(off):<12} @{off:<3} "
+                lines.append(f"    {field_name(off, size):<12} @{off:<3} "
                              f"{label_a}={_format_values(va)}  |  "
                              f"{label_b}={_format_values(vb)}")
         if not disjoint and not overlapping:

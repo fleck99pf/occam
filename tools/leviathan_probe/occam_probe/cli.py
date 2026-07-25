@@ -10,7 +10,8 @@ import argparse
 import sys
 
 from . import analyze, sniff, winhid
-from .device import COMMON_TRANSACTION_IDS, RazerDevice, find_control_interfaces
+from .device import (COMMON_TRANSACTION_IDS, RazerDevice, describe_candidates,
+                     find_control_interfaces)
 from .razer import RAZER_VID, STATUS_SUCCESS, RazerReport
 
 # Devices we own (CLAUDE.md, "Hardware inventory"). Used only to label output.
@@ -64,20 +65,34 @@ def cmd_enumerate(args: argparse.Namespace) -> int:
     return 0
 
 
-def _select_interface(args: argparse.Namespace):
-    """Resolve --path/--pid down to a single control interface, or None."""
-    if getattr(args, "path", None):
-        return args.path
+def _select_interface(args: argparse.Namespace) -> tuple[str, int] | None:
+    """Resolve --path/--pid to a (path, feature buffer size) pair, or None.
+
+    The buffer size comes from the HID descriptor rather than a constant: the
+    keyboard and mouse use 91-byte buffers, the Leviathan 65.
+    """
+    explicit = getattr(args, "path", None)
+    if explicit:
+        for iface in winhid.enumerate_interfaces(args.vid, args.pid):
+            if iface.path.lower() == explicit.lower():
+                if iface.feature_len < 2:
+                    print(f"{explicit} exposes no feature report.", file=sys.stderr)
+                    return None
+                return explicit, iface.feature_len
+        print(f"No HID collection matches --path {explicit}", file=sys.stderr)
+        return None
 
     candidates = find_control_interfaces(args.vid, args.pid)
     if not candidates:
-        print(f"No Razer control interface (91-byte feature report) found for "
-              f"VID 0x{args.vid:04X}"
+        print(f"No Razer control interface found for VID 0x{args.vid:04X}"
               + (f" PID 0x{args.pid:04X}" if args.pid is not None else ""),
               file=sys.stderr)
+        print("Collections that do expose a feature report:", file=sys.stderr)
+        print(describe_candidates(args.vid, args.pid), file=sys.stderr)
         if args.pid == 0x0548:
-            print("The Leviathan V2 Pro powers down and leaves the USB bus when idle. "
-                  "Wake it (power button / play audio) and retry.", file=sys.stderr)
+            print("\nThe Leviathan V2 Pro powers down and leaves the USB bus when "
+                  "idle. Wake it (power button / play audio) and retry.",
+                  file=sys.stderr)
         return None
 
     if len(candidates) > 1:
@@ -91,19 +106,21 @@ def _select_interface(args: argparse.Namespace):
         print(f"Warning: {chosen} could not be opened read/write earlier "
               f"(error {chosen.interface.open_error}); the write may fail.",
               file=sys.stderr)
-    return chosen.path
+    return chosen.path, chosen.buffer_size
 
 
 def cmd_query(args: argparse.Namespace) -> int:
-    path = _select_interface(args)
-    if path is None:
+    selected = _select_interface(args)
+    if selected is None:
         return 1
+    path, buffer_size = selected
 
     arguments = bytes.fromhex(args.args.replace(",", " ")) if args.args else b""
     size = args.size if args.size is not None else len(arguments)
 
     tids = COMMON_TRANSACTION_IDS if args.tid is None else (args.tid,)
     print(f"path: {path}")
+    print(f"frame size: {buffer_size - 1} bytes")
     print(f"request: class=0x{args.cmd_class:02X} id=0x{args.cmd_id:02X} "
           f"size={size} args={arguments.hex(' ') or '-'}")
 
@@ -117,7 +134,7 @@ def cmd_query(args: argparse.Namespace) -> int:
             transaction_id=tid,
         )
         try:
-            with RazerDevice(path, settle=args.settle) as dev:
+            with RazerDevice(path, buffer_size, settle=args.settle) as dev:
                 reply = dev.send(report)
         except OSError as exc:
             print(f"  tid=0x{tid:02X}  write/read failed: {exc.strerror or exc}")
@@ -145,11 +162,13 @@ def cmd_query(args: argparse.Namespace) -> int:
 
 def cmd_identify(args: argparse.Namespace) -> int:
     """Read firmware version and serial -- a read-only check that the stack works."""
-    path = _select_interface(args)
-    if path is None:
+    selected = _select_interface(args)
+    if selected is None:
         return 1
+    path, buffer_size = selected
 
-    print(f"path: {path}\n")
+    print(f"path: {path}")
+    print(f"frame size: {buffer_size - 1} bytes\n")
     probes = (
         ("firmware version", 0x00, 0x81, 0x02),
         ("serial number", 0x00, 0x82, 0x16),
@@ -196,16 +215,19 @@ def cmd_identify(args: argparse.Namespace) -> int:
 
 
 def cmd_sniff(args: argparse.Namespace) -> int:
-    path = _select_interface(args)
-    if path is None:
+    selected = _select_interface(args)
+    if selected is None:
         return 1
+    path, buffer_size = selected
 
     print(f"path: {path}")
+    print(f"frame size: {buffer_size - 1} bytes")
     print(f"polling {args.seconds:.1f}s every {args.interval * 1000:.0f}ms "
           f"(read-only; nothing is written to the device)\n")
 
     observations = sniff.poll(
         path,
+        buffer_size,
         duration=args.seconds,
         interval=args.interval,
         ignore_transaction_id=not args.keep_transaction_id,
