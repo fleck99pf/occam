@@ -1,90 +1,213 @@
 #include <chrono>
 #include <cstdio>
+#include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "core/canvas.hpp"
 #include "core/leviathan_device.hpp"
+#include "core/openrgb_client.hpp"
+#include "core/openrgb_device.hpp"
 #include "occam/version.hpp"
 
-// Phase 2 work in progress. This drives the soundbar from the shared canvas to
-// prove the C++ path end to end; the tray app, OpenRGB backend and the real
-// profile set replace it.
+// Phase 2 work in progress: drives all three devices from one shared canvas to
+// check that they read as a single animation. The tray app, the real profile
+// set and the proper tick loop replace this.
+
+namespace {
+
+/// Sample the canvas the way a given device reads it.
+void sampleDevice(const occam::Canvas& canvas, const occam::IRgbDevice& device,
+                  std::vector<occam::Rgb>& out)
+{
+    const occam::CanvasRegion region = device.region();
+    out.resize(device.ledCount());
+
+    switch (device.sampling())
+    {
+    case occam::Sampling::Point:
+        for (std::size_t i = 0; i < out.size(); ++i)
+        {
+            float x = 0.0f;
+            float y = 0.0f;
+            device.ledPosition(i, x, y);
+            out[i] = occam::toRgb(canvas.sample(x, y));
+        }
+        break;
+
+    case occam::Sampling::HorizontalWash:
+    {
+        // Per column, average a broad slab: the soundbar is a diffuse reflector,
+        // not a row of pixels, so averaging models the optics rather than
+        // throwing away detail it could have shown.
+        const std::size_t columns = device.width() > 0 ? device.width() : out.size();
+        const std::size_t rows = device.height() > 0 ? device.height() : 1;
+        for (std::size_t row = 0; row < rows; ++row)
+        {
+            for (std::size_t col = 0; col < columns; ++col)
+            {
+                const float x0 = static_cast<float>(col) / static_cast<float>(columns);
+                const float x1 = static_cast<float>(col + 1) / static_cast<float>(columns);
+                const occam::Texel t = canvas.average(
+                    x0, region.y0, x1, region.y0 + region.washHeight);
+                const std::size_t index = row * columns + col;
+                if (index < out.size())
+                    out[index] = occam::toRgb(t);
+            }
+        }
+        break;
+    }
+
+    case occam::Sampling::Ambient:
+    {
+        // One broad average as an overall tint. The mouse's LEDs are physically
+        // scattered, so position would be a fiction.
+        const occam::Texel t =
+            canvas.average(region.x0, region.y0, region.x1, region.y1);
+        const occam::Rgb color = occam::toRgb(t);
+        for (auto& led : out)
+            led = color;
+        break;
+    }
+    }
+}
+
+/// Placeholder plasma, to exercise the pipeline before the real effects land.
+void renderPlasma(occam::Canvas& canvas, float t)
+{
+    for (std::size_t y = 0; y < canvas.height(); ++y)
+    {
+        for (std::size_t x = 0; x < canvas.width(); ++x)
+        {
+            const float fx = static_cast<float>(x) / static_cast<float>(canvas.width());
+            const float fy = static_cast<float>(y) / static_cast<float>(canvas.height());
+            const float hue = fx * 0.45f + fy * 0.15f + t * 0.12f;
+            const occam::Rgb c = occam::fromHsv(hue, 0.9f, 1.0f);
+            canvas.at(x, y) = occam::Texel{
+                static_cast<float>(c.r) / 255.0f,
+                static_cast<float>(c.g) / 255.0f,
+                static_cast<float>(c.b) / 255.0f,
+                1.0f};
+        }
+    }
+}
+
+}  // namespace
+
 int main()
 {
-    std::printf("%s %s\n", occam::kProjectName, occam::kVersion);
+    std::printf("%s %s\n\n", occam::kProjectName, occam::kVersion);
 
-    occam::LeviathanDevice soundbar;
-    if (!soundbar.connect())
+    std::vector<std::unique_ptr<occam::IRgbDevice>> devices;
+
+    // The soundbar: ours alone, direct HID.
+    auto soundbar = std::make_unique<occam::LeviathanDevice>();
+    if (soundbar->connect())
     {
-        std::printf("Leviathan not found. It leaves the USB bus when idle -- "
-                    "wake it and retry.\n");
+        std::printf("  %-26s %3zu LEDs  direct HID\n", soundbar->name().c_str(),
+                    soundbar->ledCount());
+        devices.push_back(std::move(soundbar));
+    }
+    else
+    {
+        std::printf("  Leviathan not found (it leaves the USB bus when idle)\n");
+    }
+
+    // Keyboard and mouse: through OpenRGB, the only route Windows permits.
+    occam::openrgb::Client client;
+    std::vector<occam::openrgb::Controller> controllers;
+    if (!client.connect("127.0.0.1", occam::openrgb::kDefaultPort))
+    {
+        std::printf("  OpenRGB: %s\n", client.lastError().c_str());
+    }
+    else if (!client.listControllers(controllers))
+    {
+        std::printf("  OpenRGB: %s\n", client.lastError().c_str());
+    }
+    else
+    {
+        std::printf("  OpenRGB protocol %u, %zu controller(s)\n",
+                    client.protocolVersion(), controllers.size());
+
+        for (auto& controller : controllers)
+        {
+            std::string id;
+            occam::Sampling sampling = occam::Sampling::Point;
+            occam::CanvasRegion region;
+
+            if (controller.name.find("Ornata") != std::string::npos)
+            {
+                id = "ornata_v2";
+                sampling = occam::Sampling::Point;
+                region = occam::CanvasRegion{0.0f, 0.35f, 1.0f, 1.0f, 0.0f};
+            }
+            else if (controller.name.find("Basilisk") != std::string::npos)
+            {
+                id = "basilisk_v3";
+                sampling = occam::Sampling::Ambient;
+                region = occam::CanvasRegion{0.55f, 0.55f, 1.0f, 1.0f, 0.0f};
+            }
+            else
+            {
+                continue;  // Not ours to drive.
+            }
+
+            auto device = std::make_unique<occam::OpenRgbDevice>(
+                client, controller, id, sampling, region);
+            if (!device->hasDirectMode())
+            {
+                std::printf("  %-26s has no Direct mode; skipping\n",
+                            device->name().c_str());
+                continue;
+            }
+            device->connect();
+            std::printf("  %-26s %3zu LEDs  OpenRGB  %zux%zu\n",
+                        device->name().c_str(), device->ledCount(),
+                        device->width(), device->height());
+            devices.push_back(std::move(device));
+        }
+    }
+
+    if (devices.empty())
+    {
+        std::printf("\nNo devices available.\n");
         return 1;
     }
-    std::printf("connected: %s (%zu LEDs, %zux%zu)\n", soundbar.name().c_str(),
-                soundbar.ledCount(), soundbar.width(), soundbar.height());
 
     occam::Canvas canvas(32, 12);
-    std::vector<occam::Rgb> frame(soundbar.ledCount());
+    std::vector<std::vector<occam::Rgb>> frames(devices.size());
 
-    constexpr int kTickHz = 60;
-    constexpr auto kTickDuration = std::chrono::microseconds(1'000'000 / kTickHz);
+    constexpr float kSeconds = 20.0f;
+    std::printf("\nanimating all %zu device(s) from one canvas for %.0fs...\n",
+                devices.size(), kSeconds);
+
     const auto start = std::chrono::steady_clock::now();
-
-    std::printf("animating for 10s, then handing the device back...\n");
-
+    int ticks = 0;
     while (true)
     {
-        const auto now = std::chrono::steady_clock::now();
-        const float elapsed =
-            std::chrono::duration<float>(now - start).count();
-        if (elapsed > 10.0f)
+        const float elapsed = std::chrono::duration<float>(
+            std::chrono::steady_clock::now() - start).count();
+        if (elapsed > kSeconds)
             break;
 
-        // Placeholder plasma, purely to exercise the canvas and sampling path.
-        for (std::size_t y = 0; y < canvas.height(); ++y)
-        {
-            for (std::size_t x = 0; x < canvas.width(); ++x)
-            {
-                const float fx = static_cast<float>(x) / static_cast<float>(canvas.width());
-                const float fy = static_cast<float>(y) / static_cast<float>(canvas.height());
-                const float hue = fx * 0.5f + fy * 0.2f + elapsed * 0.15f;
-                const occam::Rgb c = occam::fromHsv(hue, 0.85f, 1.0f);
-                canvas.at(x, y) = occam::Texel{
-                    static_cast<float>(c.r) / 255.0f,
-                    static_cast<float>(c.g) / 255.0f,
-                    static_cast<float>(c.b) / 255.0f,
-                    1.0f};
-            }
-        }
+        renderPlasma(canvas, elapsed);
 
-        // HorizontalWash: each column averages a broad slab, because the bar is
-        // a diffuse reflector rather than a row of pixels.
-        const occam::CanvasRegion region = soundbar.region();
-        for (std::size_t row = 0; row < soundbar.height(); ++row)
+        for (std::size_t i = 0; i < devices.size(); ++i)
         {
-            for (std::size_t column = 0; column < soundbar.width(); ++column)
-            {
-                const float x0 =
-                    static_cast<float>(column) / static_cast<float>(soundbar.width());
-                const float x1 =
-                    static_cast<float>(column + 1) / static_cast<float>(soundbar.width());
-                const occam::Texel t =
-                    canvas.average(x0, region.y0, x1, region.y0 + region.washHeight);
-                frame[row * soundbar.width() + column] = occam::toRgb(t);
-            }
+            sampleDevice(canvas, *devices[i], frames[i]);
+            devices[i]->present(frames[i]);
         }
+        ++ticks;
 
-        if (!soundbar.present(frame))
-        {
-            std::printf("write failed; device went away\n");
-            return 1;
-        }
-
-        std::this_thread::sleep_for(kTickDuration);
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
     }
 
-    soundbar.releaseToHardware();
-    std::printf("done -- handed back to spectrum cycle\n");
+    std::printf("%d ticks in %.0fs (%.1f fps)\n", ticks, kSeconds,
+                static_cast<float>(ticks) / kSeconds);
+
+    for (auto& device : devices)
+        device->releaseToHardware();
+    std::printf("done\n");
     return 0;
 }
