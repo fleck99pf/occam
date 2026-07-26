@@ -8,7 +8,12 @@ add_library(occam_core STATIC
     device.hpp
     json.cpp
     json.hpp
-    leviathan_device.hpp)
+    leviathan_device.cpp
+    leviathan_device.hpp
+    win_hid.cpp
+    win_hid.hpp)
+
+target_link_libraries(occam_core PUBLIC setupapi hid)
 
 # Headers are included as "core/…" so the include root is src/, not src/core.
 target_include_directories(occam_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")

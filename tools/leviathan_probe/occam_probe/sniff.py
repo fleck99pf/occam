@@ -73,6 +73,18 @@ class PollStats:
     duration: float = 0.0
     write_times: list[float] = field(default_factory=list)
 
+    # Neither counter is sufficient alone, and each hides a different case:
+    #
+    #   `writes` counts transaction-id changes, so it misses a writer that
+    #   holds the id constant -- our own controller did exactly this and looked
+    #   idle while pushing 60fps.
+    #
+    #   `distinct` counts changed payloads, so it misses a writer re-sending
+    #   identical content -- Synapse refreshing a static effect looked idle
+    #   this way.
+    #
+    # Read them together; a device is idle only when both are low.
+
     @property
     def writes_per_second(self) -> float:
         return self.writes / self.duration if self.duration else 0.0
@@ -91,9 +103,13 @@ class PollStats:
             if max(gaps) > 4 * median:
                 lines.append("  (bursty -- the small gaps are frames within one "
                              "burst, the large ones between bursts)")
-        if self.writes and not self.distinct - 1:
+        if self.writes and self.distinct <= 1:
             lines.append("  payload never changed: something is refreshing the "
                          "device with identical content, not sitting idle")
+        if self.distinct > 1 and self.writes == 0:
+            lines.append("  payload changed but the transaction id never did: "
+                         "a writer is active and holding the id constant, so "
+                         "the write count above understates it")
         return "\n".join(lines)
 
 

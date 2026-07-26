@@ -2,10 +2,11 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
-#include <vector>
 
 #include "core/device.hpp"
+#include "core/win_hid.hpp"
 
 namespace occam {
 
@@ -15,6 +16,9 @@ namespace occam {
 /// MI_04 collection, command class 0x0F id 0x03, two rows of 15 RGB LEDs
 /// addressed one row per frame. Unlike the keyboard and mouse this device is
 /// ours alone -- OpenRGB has no support for it.
+///
+/// Optically it is a diffuse background glow, not a display, so it samples the
+/// canvas as a horizontal wash (CLAUDE.md, Phase 2 design).
 class LeviathanDevice final : public IRgbDevice
 {
 public:
@@ -37,8 +41,19 @@ public:
     const std::string& name() const override { return name_; }
     std::size_t ledCount() const override { return kLedCount; }
     Layout layout() const override { return Layout::Strip; }
+    Sampling sampling() const override { return Sampling::HorizontalWash; }
 
-    bool available() const override { return handle_ != nullptr; }
+    CanvasRegion region() const override
+    {
+        // Sits behind and above the keyboard. washHeight is generous because
+        // its glow is not confined to the strip of canvas directly behind it.
+        return CanvasRegion{0.0f, 0.0f, 1.0f, 0.25f, 0.55f};
+    }
+
+    std::size_t width() const override { return kColumns; }
+    std::size_t height() const override { return kRows; }
+
+    bool available() const override { return device_ != nullptr; }
     bool connect() override;
     void disconnect() override;
     bool present(std::span<const Rgb> colors) override;
@@ -47,12 +62,12 @@ public:
     void releaseToHardware() override;
 
 private:
-    bool writeFrame(const std::uint8_t* frame, std::size_t size);
+    bool writeFrame();
     bool sendRow(std::size_t row, std::span<const Rgb> colors);
 
     std::string id_ = "leviathan_pro";
     std::string name_ = "Razer Leviathan V2 Pro";
-    void* handle_ = nullptr;
+    std::unique_ptr<hid::Device> device_;
     std::uint8_t transactionId_ = 0x1F;
 
     /// Reused across frames; the animation hot path must not allocate
