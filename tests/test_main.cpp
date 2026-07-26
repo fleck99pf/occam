@@ -1,0 +1,253 @@
+// Unit tests for the pure logic: JSON parsing, config parsing, and canvas
+// geometry. No hardware, no OpenRGB, no devices.
+//
+// Every serious bug this project had was an integration bug, which is why the
+// hardware-driven modes in the app exist and matter more than this file. But
+// these three pieces are pure, easy to get subtly wrong, and were previously
+// only exercised by accident -- json::parse shipped a real defect (a UTF-8 BOM
+// made it reject the file) that a five-line test would have caught immediately.
+//
+// Deliberately no test framework: a handful of macros keeps this dependency-free
+// like the rest of the project, and the output is legible without one.
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+
+#include "core/canvas.hpp"
+#include "core/config.hpp"
+#include "core/json.hpp"
+
+namespace {
+
+int gChecks = 0;
+int gFailures = 0;
+const char* gSection = "";
+
+void section(const char* name)
+{
+    gSection = name;
+    std::printf("\n%s\n", name);
+}
+
+void check(bool condition, const char* what)
+{
+    ++gChecks;
+    if (condition)
+        return;
+    ++gFailures;
+    std::printf("  FAIL  %s :: %s\n", gSection, what);
+}
+
+void checkNear(float actual, float expected, const char* what,
+               float tolerance = 1e-4f)
+{
+    ++gChecks;
+    if (std::fabs(actual - expected) <= tolerance)
+        return;
+    ++gFailures;
+    std::printf("  FAIL  %s :: %s (expected %.4f, got %.4f)\n",
+                gSection, what, expected, actual);
+}
+
+// --------------------------------------------------------------------- json
+
+void testJson()
+{
+    section("json");
+
+    using occam::json::Value;
+    Value root;
+    std::string error;
+
+    check(occam::json::parse(R"({"a": 1, "b": "two"})", root, error),
+          "parses a flat object");
+    check(root["a"].asNumber() == 1.0, "reads a number");
+    check(root["b"].asString() == "two", "reads a string");
+    check(root["missing"].isNull(), "absent key yields null");
+
+    // The bug that actually shipped: Notepad and PowerShell's utf8 encoding both
+    // prepend a BOM, and the config file is meant to be hand-edited.
+    check(occam::json::parse("\xEF\xBB\xBF{\"a\": 1}", root, error),
+          "skips a UTF-8 BOM");
+    check(root["a"].asNumber() == 1.0, "reads past a BOM correctly");
+
+    check(occam::json::parse("// leading comment\n{\"a\": true}", root, error),
+          "accepts // comments");
+    check(root["a"].asBool(), "reads a bool");
+
+    check(occam::json::parse(R"({"n": [1, 2, 3]})", root, error),
+          "parses an array");
+    check(root["n"].items().size() == 3, "array length");
+    check(root["n"].items()[2].asNumber() == 3.0, "array element");
+
+    check(occam::json::parse(R"({"s": "a\"b\\c\nd"})", root, error),
+          "parses escapes");
+    check(root["s"].asString() == "a\"b\\c\nd", "unescapes correctly");
+
+    check(occam::json::parse(R"({"deep": {"inner": {"x": -2.5}}})", root, error),
+          "parses nesting");
+    checkNear(static_cast<float>(root["deep"]["inner"]["x"].asNumber()), -2.5f,
+              "negative fractional number");
+
+    // Failures must be reported, not silently tolerated.
+    check(!occam::json::parse("{\"a\": 1", root, error), "rejects truncation");
+    check(!error.empty(), "reports an error message");
+    check(!occam::json::parse("{} trailing", root, error),
+          "rejects trailing content");
+    check(!occam::json::parse("{\"a\" 1}", root, error),
+          "rejects a missing colon");
+    check(!occam::json::parse("", root, error), "rejects empty input");
+    check(occam::json::parse("{}", root, error) && root.isObject(),
+          "accepts an empty object");
+}
+
+// ------------------------------------------------------------------- config
+
+void testConfig()
+{
+    section("config");
+
+    occam::Config config;
+    std::string error;
+
+    check(occam::parseConfig("{}", config, error), "empty config is valid");
+    check(config.tickHz == 60, "tick_hz defaults to 60");
+    check(config.devices.size() == 3, "three devices by default");
+    check(config.openRgbHost == "127.0.0.1", "default host");
+    check(config.openRgbPort == 6742, "default port");
+
+    // Range validation, since a silly tick rate should fail loudly.
+    check(!occam::parseConfig(R"({"tick_hz": 0})", config, error),
+          "rejects tick_hz below range");
+    check(!occam::parseConfig(R"({"tick_hz": 9999})", config, error),
+          "rejects tick_hz above range");
+    check(occam::parseConfig(R"({"tick_hz": 30})", config, error)
+              && config.tickHz == 30,
+          "accepts a valid tick_hz");
+
+    check(occam::parseConfig(
+              R"({"openrgb": {"host": "10.0.0.5", "port": 1234}})",
+              config, error),
+          "parses the openrgb endpoint");
+    check(config.openRgbHost == "10.0.0.5", "reads host");
+    check(config.openRgbPort == 1234, "reads port");
+
+    // The merge rule that matters: naming one device must not disable the rest.
+    check(occam::parseConfig(
+              R"({"devices": {"ornata_v2": {"reactive": false}}})",
+              config, error),
+          "parses a partial device block");
+    check(config.devices.size() == 3, "other devices survive a partial block");
+    const occam::DeviceConfig* ornata = config.find("ornata_v2");
+    const occam::DeviceConfig* basilisk = config.find("basilisk_v3");
+    check(ornata != nullptr && !ornata->participation.reactive,
+          "overrides the named device");
+    check(ornata != nullptr && ornata->participation.ambient,
+          "leaves unmentioned fields of that device alone");
+    check(basilisk != nullptr && basilisk->participation.ambient,
+          "leaves other devices at their defaults");
+
+    check(occam::parseConfig(
+              R"({"devices": {"newthing": {"ambient": true}}})", config, error),
+          "accepts an unknown device id");
+    check(config.devices.size() == 4, "unknown device is added, not rejected");
+
+    check(!occam::parseConfig(R"({"devices": {"ornata_v2": 5}})", config, error),
+          "rejects a device entry that is not an object");
+
+    check(occam::parseConfig(
+              R"({"devices": {"basilisk_v3": {"max_fps": 30, "brightness": 0.5}}})",
+              config, error),
+          "parses per-device limits");
+    basilisk = config.find("basilisk_v3");
+    check(basilisk != nullptr && basilisk->maxFps == 30, "reads max_fps");
+    checkNear(basilisk != nullptr ? basilisk->brightness : 0.0f, 0.5f,
+              "reads per-device brightness");
+
+    check(config.find("nope") == nullptr, "find() returns null for unknown ids");
+}
+
+// ------------------------------------------------------------------- canvas
+
+void testCanvas()
+{
+    section("canvas");
+
+    occam::Canvas canvas(4, 2);
+    canvas.clear(occam::Texel{0.0f, 0.0f, 0.0f, 1.0f});
+    canvas.at(0, 0) = occam::Texel{1.0f, 0.0f, 0.0f, 1.0f};
+    canvas.at(3, 1) = occam::Texel{0.0f, 0.0f, 1.0f, 1.0f};
+
+    // Sampling a cell's exact centre must return that cell untouched, or every
+    // Point-sampled keyboard key would be a blend of its neighbours.
+    const occam::Texel centre = canvas.sample(1.0f / 8.0f, 1.0f / 4.0f);
+    checkNear(centre.r, 1.0f, "sample at a cell centre is exact");
+    checkNear(centre.b, 0.0f, "sample at a cell centre has no bleed");
+
+    // Edges clamp rather than wrap or read out of bounds.
+    const occam::Texel farCorner = canvas.sample(2.0f, 2.0f);
+    checkNear(farCorner.b, 1.0f, "sampling past the edge clamps");
+    const occam::Texel before = canvas.sample(-1.0f, -1.0f);
+    checkNear(before.r, 1.0f, "sampling before the origin clamps");
+
+    // A midpoint between two cells is their average.
+    canvas.clear(occam::Texel{0.0f, 0.0f, 0.0f, 1.0f});
+    canvas.at(0, 0) = occam::Texel{1.0f, 1.0f, 1.0f, 1.0f};
+    canvas.at(1, 0) = occam::Texel{0.0f, 0.0f, 0.0f, 1.0f};
+    const occam::Texel mid = canvas.sample(2.0f / 8.0f, 1.0f / 4.0f);
+    checkNear(mid.r, 0.5f, "bilinear midpoint averages neighbours", 0.02f);
+
+    // average() over the whole canvas: two lit cells of eight.
+    canvas.clear(occam::Texel{0.0f, 0.0f, 0.0f, 1.0f});
+    canvas.at(0, 0) = occam::Texel{1.0f, 0.0f, 0.0f, 1.0f};
+    canvas.at(1, 0) = occam::Texel{1.0f, 0.0f, 0.0f, 1.0f};
+    const occam::Texel whole = canvas.average(0.0f, 0.0f, 1.0f, 1.0f);
+    checkNear(whole.r, 0.25f, "average over the full canvas");
+
+    const occam::Texel topLeft = canvas.average(0.0f, 0.0f, 0.5f, 0.5f);
+    checkNear(topLeft.r, 1.0f, "average over a lit sub-rectangle");
+
+    // Reversed bounds must not read backwards or return nothing.
+    const occam::Texel reversed = canvas.average(0.5f, 0.5f, 0.0f, 0.0f);
+    checkNear(reversed.r, 1.0f, "average tolerates reversed bounds");
+
+    section("blend");
+
+    const occam::Texel dst{0.2f, 0.2f, 0.2f, 1.0f};
+    const occam::Texel src{0.6f, 0.0f, 0.0f, 1.0f};
+
+    checkNear(occam::blend(dst, src, occam::BlendMode::Overwrite, 1.0f).r, 0.6f,
+              "Overwrite at full opacity replaces");
+    checkNear(occam::blend(dst, src, occam::BlendMode::Overwrite, 0.0f).r, 0.2f,
+              "Overwrite at zero opacity keeps the destination");
+    checkNear(occam::blend(dst, src, occam::BlendMode::Add, 1.0f).r, 0.8f,
+              "Add sums");
+    checkNear(occam::blend(dst, src, occam::BlendMode::Max, 1.0f).r, 0.6f,
+              "Max takes the brighter");
+    checkNear(occam::blend(dst, src, occam::BlendMode::Max, 1.0f).g, 0.2f,
+              "Max keeps the destination where it is brighter");
+    checkNear(occam::blend(dst, src, occam::BlendMode::Alpha, 0.5f).r, 0.4f,
+              "Alpha interpolates by opacity");
+
+    // toRgb clamps rather than wrapping, which is what stops an additive effect
+    // from turning white into black at the top of its range.
+    const occam::Rgb clamped = occam::toRgb(occam::Texel{4.0f, -1.0f, 0.5f, 1.0f});
+    check(clamped.r == 255, "toRgb clamps above one");
+    check(clamped.g == 0, "toRgb clamps below zero");
+    check(clamped.b == 128, "toRgb rounds mid-range");
+}
+
+}  // namespace
+
+int main()
+{
+    std::printf("occam unit tests\n");
+
+    testJson();
+    testConfig();
+    testCanvas();
+
+    std::printf("\n%d checks, %d failure(s)\n", gChecks, gFailures);
+    return gFailures == 0 ? 0 : 1;
+}

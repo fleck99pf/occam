@@ -6,6 +6,7 @@
 #include <string>
 
 #include "core/device.hpp"
+#include "core/layout.hpp"
 #include "core/win_hid.hpp"
 
 namespace occam {
@@ -43,12 +44,9 @@ public:
     Layout layout() const override { return Layout::Strip; }
     Sampling sampling() const override { return Sampling::HorizontalWash; }
 
-    CanvasRegion region() const override
-    {
-        // Sits behind and above the keyboard. washHeight is generous because
-        // its glow is not confined to the strip of canvas directly behind it.
-        return CanvasRegion{0.0f, 0.0f, 1.0f, 0.25f, 0.55f};
-    }
+    // Fully qualified: the inherited layout() member function hides the
+    // namespace name inside class scope.
+    CanvasRegion region() const override { return ::occam::layout::kSoundbar; }
 
     std::size_t width() const override { return kColumns; }
     std::size_t height() const override { return kRows; }

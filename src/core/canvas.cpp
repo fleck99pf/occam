@@ -119,17 +119,31 @@ Texel Canvas::average(float x0, float y0, float x1, float y1) const
     if (x1 < x0) std::swap(x0, x1);
     if (y1 < y0) std::swap(y0, y1);
 
-    const auto toIndex = [](float v, std::size_t extent) {
+    // The rectangle is half-open: [x0, x1). The cell that merely *starts* at x1
+    // is not part of the range.
+    //
+    // This was previously inclusive at both ends, which made every range one
+    // cell too wide -- a soundbar column averaged a slab overlapping its
+    // neighbour's, blurring the wash more than the optics call for. Caught by a
+    // unit test, not by looking at it; at this resolution the difference is
+    // invisible on the hardware.
+    const auto firstIndex = [](float v, std::size_t extent) {
         const float scaled = clamp01(v) * static_cast<float>(extent);
-        const long index = static_cast<long>(std::floor(scaled));
-        return static_cast<std::size_t>(
-            std::clamp<long>(index, 0, static_cast<long>(extent) - 1));
+        return static_cast<std::size_t>(std::clamp<long>(
+            static_cast<long>(std::floor(scaled)), 0,
+            static_cast<long>(extent) - 1));
+    };
+    const auto lastIndex = [](float v, std::size_t extent) {
+        const float scaled = clamp01(v) * static_cast<float>(extent);
+        return static_cast<std::size_t>(std::clamp<long>(
+            static_cast<long>(std::ceil(scaled)) - 1, 0,
+            static_cast<long>(extent) - 1));
     };
 
-    const std::size_t px0 = toIndex(x0, width_);
-    const std::size_t px1 = toIndex(x1, width_);
-    const std::size_t py0 = toIndex(y0, height_);
-    const std::size_t py1 = toIndex(y1, height_);
+    const std::size_t px0 = firstIndex(x0, width_);
+    const std::size_t px1 = std::max(px0, lastIndex(x1, width_));
+    const std::size_t py0 = firstIndex(y0, height_);
+    const std::size_t py1 = std::max(py0, lastIndex(y1, height_));
 
     Texel sum;
     std::size_t count = 0;

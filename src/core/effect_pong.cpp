@@ -12,18 +12,19 @@
 #include <cmath>
 
 #include "core/effect.hpp"
+#include "core/layout.hpp"
 
 namespace occam {
 namespace {
 
-/// Top of the playfield, as a fraction of canvas height.
+/// Top of the playfield: the keyboard's band, from the shared desk layout.
 ///
 /// The game is confined to the keyboard's rows. The soundbar is a diffuse
 /// reflector and cannot render a paddle -- an edge that crisp becomes a smear --
 /// so it gets a derived signal instead, per the rule in CLAUDE.md that cellular
 /// or spatially sharp effects must summarise for the bar rather than downsample
-/// onto it. Matches the Ornata's canvas region.
-constexpr float kFieldTop = 0.35f;
+/// onto it.
+constexpr float kFieldTop = layout::kKeyboardTop;
 
 constexpr float kPaddleInset = 1.6f;
 /// Paddle thickness, per orientation, in cells across the along-axis.

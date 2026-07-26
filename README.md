@@ -74,6 +74,20 @@ python -m orgb_probe list --modes
 It exits non-zero if either target device is missing or lacks a Direct mode, so
 it doubles as a pre-flight check for Phase 2.
 
+## Tests
+
+```
+build\msvc-x64in\Release\occam_tests.exe    # pure logic, no hardware
+occam selftest                                 # every device dark on Off
+occam keytest                                  # keypress mapping + participation
+occam hotplugtest                              # drop each device, confirm recovery
+```
+
+The hardware-dependent three matter more -- every serious bug in this project has
+been an integration bug -- but `occam_tests` covers the JSON reader, config
+parsing and canvas geometry, and caught a real off-by-one in `Canvas::average` on
+its first run.
+
 ## Installing
 
 Requires an elevated prompt:

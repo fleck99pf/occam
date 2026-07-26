@@ -9,6 +9,8 @@ configure_file(occam.rc "${CMAKE_CURRENT_BINARY_DIR}/occam.rc" COPYONLY)
 add_executable(occam
     app_state.cpp
     app_state.hpp
+    diagnostics.cpp
+    diagnostics.hpp
     main.cpp
     openrgb_service.cpp
     openrgb_service.hpp

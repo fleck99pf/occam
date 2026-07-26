@@ -4,7 +4,9 @@ Written at the 1.0 mark, 2026-07-26. Everything in CLAUDE.md's phase plan is
 done or deliberately cancelled, and all three recovery paths (KVM switch, sleep,
 soundbar power cycle) are verified on hardware.
 
-Ordered by what would actually hurt, not by how untidy it looks.
+Ordered by what would actually hurt, not by how untidy it looks. Everything in
+the original "worth doing" list has since been worked through; it is kept below
+with outcomes, because *why* each mattered is the useful part.
 
 ## Fixed during this audit
 
@@ -20,59 +22,41 @@ profiles and nothing consumed them. Removed rather than wired up: profiles
 superseded the idea entirely, and a setting that silently does nothing is worse
 than an absent one.
 
-## Worth doing
+## Worked through (all four "worth doing" items)
 
-### 1. No unit tests for pure logic
+### 1. Unit tests for pure logic -- done
 
-All testing is integration through the executable's modes (`selftest`,
-`keytest`, `hotplugtest`, `effectstat`, `preview`), which need real hardware and
-a running OpenRGB. That has been the right trade — every serious bug this project
-had was an integration bug, and unit tests would have caught none of them.
+`tests/test_main.cpp`, built as `occam_tests`, covering `json::parse`,
+`parseConfig`, and canvas geometry. 61 checks, no framework dependency.
 
-But three things are pure, easy to get subtly wrong, and currently only exercised
-by accident:
+It earned its place on the first run by catching a **real off-by-one**:
+`Canvas::average` treated its rectangle as inclusive at both ends, so every
+range was one cell too wide and each soundbar column averaged a slab
+overlapping its neighbour's. Invisible on the hardware at this resolution, and
+it would never have been found by looking. Now half-open, `[x0, x1)`.
 
-- `json::parse` — hand-rolled. Already shipped one real bug (a UTF-8 BOM made it
-  reject the file), found by chance rather than by test.
-- `parseConfig` — merge-onto-defaults semantics, range validation.
-- `Canvas::sample` / `average` / `blend` — the geometry that every effect depends
-  on.
+The regression tests requiring hardware (`selftest`, `keytest`, `hotplugtest`)
+remain the more important suite -- every *serious* bug here was an integration
+bug -- but the pure logic is no longer only tested by accident.
 
-A small test target over those, with no hardware dependency, would be the single
-highest-value addition. **Recommendation:** add it before the next feature, not
-as a rewrite of the existing integration modes.
+### 2. main.cpp doing too much -- done
 
-### 2. `main.cpp` is doing too much
+The four diagnostic harnesses moved to `src/app/diagnostics.{hpp,cpp}`.
+`main.cpp` is now about starting the app; diagnostics are about testing it.
 
-Roughly 500 lines holding device wiring, four test harnesses, argument parsing,
-console/log setup, and the real entry point. The test harnesses in particular are
-production code that only runs in test modes.
+### 3. Silent failure when a device is not found -- done
 
-**Recommendation:** split the harnesses into their own translation unit. Not
-urgent — it is readable and each piece is short — but it will get worse with the
-next mode added.
+Devices are matched on a substring of OpenRGB's device name, so a rename would
+have dropped one with no error at all. Startup now warns per expected device,
+and deliberately warns in *both* failure cases -- server unreachable, and server
+present but device absent -- since both leave a device undriven and only one was
+previously mentioned.
 
-### 3. Device identification is string matching
+### 4. Duplicated layout constants -- done
 
-`attachDevices` finds devices with `controller.name.find("Ornata")`, and
-`OpenRgbDevice` re-resolves by name plus location. An OpenRGB update that renames
-a device silently drops it from our control, with no error, because "not found"
-is indistinguishable from "not present".
-
-**Recommendation:** log loudly when an expected device id resolves to nothing at
-startup. Cheap, and turns a silent failure into an obvious one. Matching on VID
-and PID from the location string would be sturdier still.
-
-### 4. Sampling regions are hardcoded in `main`
-
-The canvas regions (`0.35` for the keyboard, `0.55` for the mouse) are literals
-in `attachDevices`, and Pong hardcodes the same `0.35` independently as
-`kFieldTop`. Move the desk layout, and there are two places to change and no
-compiler error if you miss one.
-
-**Recommendation:** put the layout in config, or at minimum in one shared
-constant. The duplication between `attachDevices` and `effect_pong.cpp` is the
-part that will actually bite.
+`src/core/layout.hpp` holds the desk arrangement. The keyboard's `0.35` was
+previously written in `attachDevices` and again in Pong as `kFieldTop`; moving
+the desk meant editing two files with no compiler error if you missed one.
 
 ## Accept as-is
 
