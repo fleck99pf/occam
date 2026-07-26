@@ -1,0 +1,31 @@
+#include <windows.h>
+
+// Icon id 1: Windows uses the numerically lowest icon resource for the
+// executable's shell icon, so this must stay the lowest id in the file.
+#define IDI_OCCAM 1
+
+IDI_OCCAM ICON "occam.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     0,1,0,0
+PRODUCTVERSION  0,1,0,0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "occam RGB lighting controller"
+            VALUE "FileVersion",     "0.1.0"
+            VALUE "InternalName",    "occam"
+            VALUE "OriginalFilename", "occam.exe"
+            VALUE "ProductName",     "occam"
+            VALUE "ProductVersion",  "0.1.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

@@ -1,7 +1,14 @@
 configure_file(version.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/occam/version.hpp" @ONLY)
 
+# The .rc references occam.ico by a path relative to the .rc file, so the icon
+# is staged next to it in the build tree rather than referenced across the repo.
+configure_file("${CMAKE_SOURCE_DIR}/assets/occam.ico"
+               "${CMAKE_CURRENT_BINARY_DIR}/occam.ico" COPYONLY)
+configure_file(occam.rc "${CMAKE_CURRENT_BINARY_DIR}/occam.rc" COPYONLY)
+
 add_executable(occam
     main.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/occam.rc"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/occam/version.hpp")
 
 target_include_directories(occam PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
