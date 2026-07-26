@@ -20,17 +20,16 @@ namespace {
 
 void attachDevices(occam::Engine& engine, occam::openrgb::Client& client)
 {
+    // Always register the soundbar, whether or not it answers right now. It
+    // powers down and leaves the USB bus when idle, so "absent at startup" is
+    // an ordinary state rather than an error -- and a slot that exists will
+    // reconnect on its own, whereas a device never added never comes back.
     auto soundbar = std::make_unique<occam::LeviathanDevice>();
-    if (soundbar->connect())
-    {
-        std::printf("  %-26s %3zu LEDs  direct HID\n", soundbar->name().c_str(),
-                    soundbar->ledCount());
-        engine.addDevice(std::move(soundbar));
-    }
-    else
-    {
-        std::printf("  Leviathan not found (it leaves the USB bus when idle)\n");
-    }
+    const bool soundbarPresent = soundbar->connect();
+    std::printf("  %-26s %3zu LEDs  direct HID  %s\n", soundbar->name().c_str(),
+                soundbar->ledCount(),
+                soundbarPresent ? "connected" : "absent, will reconnect");
+    engine.addDevice(std::move(soundbar));
 
     std::vector<occam::openrgb::Controller> controllers;
     if (!client.connect("127.0.0.1", occam::openrgb::kDefaultPort)
@@ -291,6 +290,63 @@ int effectStat(float seconds)
     return 0;
 }
 
+/// Force each device to drop, then confirm the engine recovers it without
+/// disturbing the others.
+///
+/// This is the half of hotplug that does not need physical access: a real KVM
+/// switch or a soundbar powering down still has to be tested by hand, but the
+/// recovery logic -- retry, re-present, and above all *isolation* -- is
+/// exercisable here.
+int hotplugTest(occam::Engine& engine)
+{
+    engine.setEffect(occam::profiles()[occam::profileIndex("plasma")].create());
+    for (int i = 0; i < 60; ++i)
+        engine.tick();
+
+    bool pass = true;
+
+    for (std::size_t victim = 0; victim < engine.deviceCount(); ++victim)
+    {
+        const std::string name = engine.slot(victim).device->name();
+
+        // Record what the survivors are doing, so we can tell whether one
+        // device dropping stalls the rest.
+        std::vector<std::uint64_t> writesBefore;
+        for (std::size_t i = 0; i < engine.deviceCount(); ++i)
+            writesBefore.push_back(engine.slot(i).writes);
+
+        engine.slot(victim).device->disconnect();
+        engine.notifyDeviceChange();
+
+        for (int i = 0; i < 90; ++i)
+            engine.tick();
+
+        const bool recovered = engine.slot(victim).device->available();
+        std::printf("  %-26s dropped -> %s\n", name.c_str(),
+                    recovered ? "reconnected" : "STILL DOWN");
+        if (!recovered)
+            pass = false;
+
+        for (std::size_t i = 0; i < engine.deviceCount(); ++i)
+        {
+            if (i == victim)
+                continue;
+            const std::uint64_t moved = engine.slot(i).writes - writesBefore[i];
+            if (moved == 0)
+            {
+                std::printf("      <-- FAIL: %s stopped while %s was down\n",
+                            engine.slot(i).device->name().c_str(), name.c_str());
+                pass = false;
+            }
+        }
+    }
+
+    std::printf("\n%s\n", pass
+        ? "PASS: every device recovered, and none stalled while another was down"
+        : "FAIL: a device did not recover, or one dropping affected the others");
+    return pass ? 0 : 1;
+}
+
 int main(int argc, char** argv)
 {
     // Unbuffer stdout. Redirected output is otherwise block-buffered, and this
@@ -318,6 +374,13 @@ int main(int argc, char** argv)
     if (argc > 1 && std::string(argv[1]) == "selftest")
     {
         const int result = selfTest(engine);
+        engine.shutdown();
+        return result;
+    }
+
+    if (argc > 1 && std::string(argv[1]) == "hotplugtest")
+    {
+        const int result = hotplugTest(engine);
         engine.shutdown();
         return result;
     }

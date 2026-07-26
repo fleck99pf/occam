@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -37,6 +38,12 @@ struct DeviceSlot
 
     /// Deadline for this device's own fps cap, if it has one.
     std::chrono::steady_clock::time_point nextAllowedWrite{};
+
+    /// Earliest time to retry connecting. Reconnection enumerates USB, which is
+    /// far too expensive to attempt every tick -- and polling for a device is
+    /// exactly what WM_DEVICECHANGE exists to avoid.
+    std::chrono::steady_clock::time_point nextReconnect{};
+    int reconnectFailures = 0;
 };
 
 struct EngineStats
@@ -69,6 +76,13 @@ public:
     /// Run one iteration: render if needed, present to devices, then pace.
     void tick();
 
+    /// Something was plugged in or removed. Clears reconnect backoff so the
+    /// next tick retries immediately, rather than waiting out a timer.
+    ///
+    /// Called from the UI thread on WM_DEVICECHANGE: the notification is what
+    /// makes long backoff intervals acceptable in the first place.
+    void notifyDeviceChange();
+
     /// Queue a keypress. Called from the UI thread; the render thread drains it.
     ///
     /// Takes a virtual-key code only so it can be resolved to a position by
@@ -81,6 +95,7 @@ public:
 
     std::size_t deviceCount() const { return slots_.size(); }
     const DeviceSlot& slot(std::size_t i) const { return slots_[i]; }
+    DeviceSlot& slot(std::size_t i) { return slots_[i]; }
 
 private:
     void renderCanvas(float t, float dt);
@@ -122,6 +137,7 @@ private:
     /// raw-input handler must not block, so it only appends under a brief lock.
     mutable std::mutex inputMutex_;
     std::vector<int> pendingKeys_;
+    std::atomic<bool> deviceChangePending_{false};
     std::vector<Splash> splashes_;
     bool reactiveActive_ = false;
 };

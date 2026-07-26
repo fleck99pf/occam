@@ -122,6 +122,11 @@ void Engine::sample(const Canvas& canvas, const IRgbDevice& device,
     }
 }
 
+void Engine::notifyDeviceChange()
+{
+    deviceChangePending_.store(true);
+}
+
 void Engine::postKey(int virtualKey)
 {
     std::lock_guard<std::mutex> lock(inputMutex_);
@@ -278,15 +283,26 @@ bool Engine::presentAll()
 
         if (!slot.device->available())
         {
-            // Attempt a reconnect, but do not let a missing device stall the
-            // loop: one dead USB port must not affect the others. A device we
-            // cannot reach is not "settled", so a static profile keeps trying
-            // rather than leaving it on a stale frame.
+            // A missing device must not stall the loop -- one dead USB port
+            // cannot be allowed to affect the others -- and it must not be
+            // hammered either. connect() enumerates USB, so retrying every tick
+            // would spin a full enumeration at the frame rate.
+            allSettled = false;
+            if (now < slot.nextReconnect)
+                continue;
+
             if (!slot.device->connect())
             {
-                allSettled = false;
+                // Back off geometrically to a ceiling. WM_DEVICECHANGE clears
+                // this the instant something is actually plugged in, so a long
+                // interval costs no responsiveness.
+                ++slot.reconnectFailures;
+                const int seconds = std::min(8, 1 << std::min(3, slot.reconnectFailures));
+                slot.nextReconnect = now + std::chrono::seconds(seconds);
                 continue;
             }
+
+            slot.reconnectFailures = 0;
             slot.settledWrites = 0;
             slot.hasPresented = false;
         }
@@ -354,6 +370,22 @@ bool Engine::presentAll()
 void Engine::tick()
 {
     ++stats_.ticks;
+
+    if (deviceChangePending_.exchange(false))
+    {
+        // Something arrived or left. Retry everything now instead of waiting
+        // out a backoff, and re-present, since a device that just came back has
+        // forgotten whatever it was showing.
+        const auto now = std::chrono::steady_clock::now();
+        for (DeviceSlot& slot : slots_)
+        {
+            slot.nextReconnect = now;
+            slot.reconnectFailures = 0;
+            slot.settledWrites = 0;
+            slot.hasPresented = false;
+        }
+        settled_ = false;
+    }
 
     const auto now = std::chrono::steady_clock::now();
     const float t = std::chrono::duration<float>(now - started_).count();

@@ -568,6 +568,16 @@ long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
         return 0;
     }
 
+    case WM_DEVICECHANGE:
+        // Arrival or removal of anything. We deliberately do not filter on a
+        // specific device: the engine re-checks everything cheaply, and the
+        // alternative is registering interface notifications for devices that
+        // may not exist yet -- which is precisely the case that matters, since
+        // the soundbar leaves the bus entirely when idle.
+        if (engine_ != nullptr)
+            engine_->notifyDeviceChange();
+        return TRUE;
+
     case WM_INPUT:
     {
         // Must not block: this runs on the UI thread in the input path's wake.
