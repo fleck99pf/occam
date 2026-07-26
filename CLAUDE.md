@@ -91,17 +91,19 @@ The Leviathan is not on the KVM, but **it is not always connected either**: obse
 
 **Input: Raw Input, never a global hook.** Use `RegisterRawInputDevices` with `RIDEV_INPUTSINK` to observe keypresses without focus. Do *not* use `WH_KEYBOARD_LL`: a low-level hook sits in the input path, can add latency if it stalls, and reads as a keylogger to antivirus heuristics — unacceptable for a process that runs at logon forever. We need only "which physical key, when", to map to an LED position. Never map to characters, never retain anything. The raw-input handler must not block; it posts to a queue the render thread drains.
 
-**The desk is one canvas.** The soundbar sits directly behind the keyboard, so the two form a single field with the bar as sky and the keyboard as ground:
+**The desk is one canvas, but devices sample it differently.** Effects render into a single low-res canvas and each device reads from it — that shared field is what makes three devices read as one system. What differs is *how* each device samples, because their physical character differs:
 
-| Device | LEDs | Canvas region | Character |
+| Device | LEDs | Sampling | Character |
 |---|---|---|---|
-| Leviathan | 2 x 15 | `y 0.00 - 0.25` | sky/horizon, diffuse (reflects off a black surface) |
-| Ornata | 6 x 22 | `y 0.35 - 1.00` | ground, crisp per-key pixels |
-| Basilisk | 11 scattered | unpositioned | samples the field for overall tint; sparkle only |
+| Ornata | 6 x 22 | `Point` — bilinear at each key's coordinate | the only crisp display; real 2D pixels |
+| Leviathan | 2 x 15 | `HorizontalWash` — each column averages a wide slab of canvas | **ambient background glow**, horizontal position only |
+| Basilisk | 11 scattered | `Ambient` — broad average of the field | overall tint and sparkle; no position at all |
 
-Effects render into one low-res canvas; each device samples it at its own LED coordinates. That shared field is what makes three devices read as one system. The bar being soft while the keyboard is crisp is a feature — sky *should* be diffuse.
+**The soundbar is not a row of pixels.** It throws indirect light that reflects off a black surface, so it reads as a background glow, never as detail. It *is* genuinely useful for horizontally-oriented effects — a wave or gradient travelling left-to-right lands well, since it has 15 columns of horizontal position — but it can never be crisp, and nothing should depend on its two rows as vertical resolution. Hence `HorizontalWash`: per column, average a broad region of the canvas rather than point-sampling. Physically that *is* what a diffuse reflector does, so the sampling model matches the optics.
 
-The mouse gets no spatial pretence and no multi-pixel effects: its LEDs are physically scattered. It takes an overall tint plus optional starlight/sparkle, and essentially no reactivity.
+The consequence for effects: anything spatially crisp or cellular must give the bar a **derived** signal, not a downsample. Game of Life cells at 15 columns would be mush; instead the bar takes something summarising the simulation — horizontal density of live cells, or overall population as a glow. Continuous effects (plasma, gradients, fire, metaballs, the vaporwave sunset) need no special handling: a wash of them already looks right.
+
+The mouse gets no spatial pretence and no multi-pixel effects — its LEDs are physically scattered. Overall tint plus optional starlight/sparkle, and essentially no reactivity.
 
 **Layers and blending.** Ambient renders the base layer; reactive composites on top. Every layer has a blend mode, with `Overwrite` as one of them rather than the only behaviour. This is also the machinery the Phase 5 game-takeover needs, so it is built now while it is cheap.
 

@@ -1,0 +1,14 @@
+add_library(occam_core STATIC
+    canvas.cpp
+    canvas.hpp
+    color.cpp
+    color.hpp
+    config.cpp
+    config.hpp
+    device.hpp
+    json.cpp
+    json.hpp
+    leviathan_device.hpp)
+
+# Headers are included as "core/…" so the include root is src/, not src/core.
+target_include_directories(occam_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
