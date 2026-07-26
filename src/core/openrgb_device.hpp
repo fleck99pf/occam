@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -35,6 +36,7 @@ public:
     std::size_t height() const override { return height_; }
 
     void ledPosition(std::size_t index, float& x, float& y) const override;
+    bool keyPosition(int virtualKey, float& x, float& y) const override;
 
     bool available() const override { return available_; }
     bool connect() override;
@@ -46,6 +48,7 @@ public:
 
 private:
     void buildPositions();
+    void buildKeyMap();
 
     openrgb::Client* client_ = nullptr;
     openrgb::Controller controller_;
@@ -60,6 +63,10 @@ private:
     /// Canvas coordinate per LED, built once at construction.
     struct Position { float x; float y; };
     std::vector<Position> positions_;
+
+    /// LED index per virtual-key code, built once from OpenRGB's LED names.
+    /// -1 means the keyboard has no such key.
+    std::vector<int> keyToLed_;
 
     /// Reused across frames so the hot path does not allocate.
     std::vector<Rgb> scratch_;

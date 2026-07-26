@@ -281,6 +281,17 @@ bool TrayApp::initialise(Engine& engine, const std::string& startProfile)
     if (hwnd_ == nullptr)
         return false;
 
+    // Raw Input, deliberately not WH_KEYBOARD_LL. A low-level hook sits in the
+    // input path, can add latency if it stalls, and reads as a keylogger to
+    // antivirus heuristics -- unacceptable for something that runs at logon
+    // forever. INPUTSINK observes without intercepting and without focus.
+    RAWINPUTDEVICE rid{};
+    rid.usUsagePage = 0x01;  // generic desktop
+    rid.usUsage = 0x06;      // keyboard
+    rid.dwFlags = RIDEV_INPUTSINK;
+    rid.hwndTarget = static_cast<HWND>(hwnd_);
+    RegisterRawInputDevices(&rid, 1, sizeof(rid));
+
     activeProfile_ = profileIndex(startProfile.c_str());
     pendingProfile_.store(activeProfile_);
     engine_->setEffect(profiles()[activeProfile_].create());
@@ -427,6 +438,27 @@ long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
         else if (id >= kMenuBase && id < kMenuBase + profiles().size())
         {
             selectProfile(id - kMenuBase);
+        }
+        return 0;
+    }
+
+    case WM_INPUT:
+    {
+        // Must not block: this runs on the UI thread in the input path's wake.
+        // Resolve nothing here, just hand the engine a key code and return.
+        RAWINPUT raw{};
+        UINT size = sizeof(raw);
+        if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_INPUT,
+                            &raw, &size, sizeof(RAWINPUTHEADER))
+            != static_cast<UINT>(-1)
+            && raw.header.dwType == RIM_TYPEKEYBOARD
+            && (raw.data.keyboard.Flags & RI_KEY_BREAK) == 0)
+        {
+            // Key-down only. The virtual-key code becomes a canvas coordinate
+            // immediately and is never recorded, mapped to a character, or
+            // retained -- we want "a key here, now", nothing more.
+            if (engine_ != nullptr)
+                engine_->postKey(raw.data.keyboard.VKey);
         }
         return 0;
     }

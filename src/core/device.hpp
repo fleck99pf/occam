@@ -104,6 +104,18 @@ public:
         y = (r.y0 + r.y1) * 0.5f;
     }
 
+    /// Canvas position of a physical key, given a Windows virtual-key code.
+    ///
+    /// Only a keyboard can answer this. Returns false when the device has no
+    /// such key, which is also how a non-keyboard opts out entirely.
+    virtual bool keyPosition(int virtualKey, float& x, float& y) const
+    {
+        (void)virtualKey;
+        (void)x;
+        (void)y;
+        return false;
+    }
+
     /// Whether the device is currently usable. False after a failed write or
     /// while the device is unplugged.
     virtual bool available() const = 0;

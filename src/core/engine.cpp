@@ -1,6 +1,7 @@
 #include "core/engine.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace occam {
 namespace {
@@ -32,6 +33,8 @@ constexpr std::size_t kCanvasHeight = 12;
 Engine::Engine(Config config)
     : config_(std::move(config)),
       canvas_(kCanvasWidth, kCanvasHeight),
+      reactive_(kCanvasWidth, kCanvasHeight),
+      composed_(kCanvasWidth, kCanvasHeight),
       timer_(config_.tickHz)
 {
     started_ = std::chrono::steady_clock::now();
@@ -68,7 +71,8 @@ void Engine::setEffect(std::unique_ptr<IEffect> effect)
     timer_.reset();
 }
 
-void Engine::sample(const IRgbDevice& device, std::vector<Rgb>& out) const
+void Engine::sample(const Canvas& canvas, const IRgbDevice& device,
+                    std::vector<Rgb>& out) const
 {
     const CanvasRegion region = device.region();
     out.resize(device.ledCount());
@@ -81,7 +85,7 @@ void Engine::sample(const IRgbDevice& device, std::vector<Rgb>& out) const
             float x = 0.0f;
             float y = 0.0f;
             device.ledPosition(i, x, y);
-            out[i] = toRgb(canvas_.sample(x, y));
+            out[i] = toRgb(canvas.sample(x, y));
         }
         break;
 
@@ -97,7 +101,7 @@ void Engine::sample(const IRgbDevice& device, std::vector<Rgb>& out) const
             const float x0 = static_cast<float>(col) / static_cast<float>(columns);
             const float x1 = static_cast<float>(col + 1) / static_cast<float>(columns);
             const Rgb color = toRgb(
-                canvas_.average(x0, region.y0, x1, region.y0 + region.washHeight));
+                canvas.average(x0, region.y0, x1, region.y0 + region.washHeight));
             for (std::size_t row = 0; row < rows; ++row)
             {
                 const std::size_t index = row * columns + col;
@@ -111,10 +115,114 @@ void Engine::sample(const IRgbDevice& device, std::vector<Rgb>& out) const
     case Sampling::Ambient:
     {
         const Rgb color =
-            toRgb(canvas_.average(region.x0, region.y0, region.x1, region.y1));
+            toRgb(canvas.average(region.x0, region.y0, region.x1, region.y1));
         std::fill(out.begin(), out.end(), color);
         break;
     }
+    }
+}
+
+void Engine::postKey(int virtualKey)
+{
+    std::lock_guard<std::mutex> lock(inputMutex_);
+    // Bounded: if the render thread is wedged, drop keys rather than grow
+    // without limit. Losing a light flash is preferable to leaking memory.
+    if (pendingKeys_.size() < 64)
+        pendingKeys_.push_back(virtualKey);
+}
+
+bool Engine::resolveKey(int virtualKey, float& x, float& y) const
+{
+    // Ask each device whether it owns this key. Only the keyboard will, which
+    // is also how the position ends up in the right part of the canvas.
+    for (const DeviceSlot& slot : slots_)
+        if (slot.device != nullptr && slot.device->keyPosition(virtualKey, x, y))
+            return true;
+    return false;
+}
+
+void Engine::renderReactive(float t)
+{
+    const IEffect::Reaction reaction =
+        effect_ != nullptr ? effect_->reaction() : IEffect::Reaction{};
+
+    std::vector<int> keys;
+    {
+        std::lock_guard<std::mutex> lock(inputMutex_);
+        keys.swap(pendingKeys_);
+    }
+
+    if (reaction.enabled)
+    {
+        for (int vk : keys)
+        {
+            float x = 0.0f;
+            float y = 0.0f;
+            if (resolveKey(vk, x, y))
+                splashes_.push_back(Splash{x, y, t});
+        }
+    }
+    else
+    {
+        splashes_.clear();
+    }
+
+    // Retire finished splashes before drawing, so a long-dead one cannot keep
+    // the engine awake.
+    splashes_.erase(
+        std::remove_if(splashes_.begin(), splashes_.end(),
+                       [&](const Splash& s) {
+                           return t - s.born >= reaction.duration;
+                       }),
+        splashes_.end());
+
+    reactiveActive_ = !splashes_.empty();
+    reactive_.clear();
+    if (!reactiveActive_)
+        return;
+
+    const float r = static_cast<float>(reaction.color.r) / 255.0f;
+    const float g = static_cast<float>(reaction.color.g) / 255.0f;
+    const float b = static_cast<float>(reaction.color.b) / 255.0f;
+
+    for (const Splash& splash : splashes_)
+    {
+        const float age = (t - splash.born) / reaction.duration;
+        const float fade = 1.0f - age;                       // linear decay
+        const float radius = reaction.expand > 0.0f
+                                 ? reaction.radius * (0.15f + 0.85f * age)
+                                 : reaction.radius;
+
+        for (std::size_t py = 0; py < reactive_.height(); ++py)
+        {
+            const float cy = (static_cast<float>(py) + 0.5f)
+                           / static_cast<float>(reactive_.height());
+            for (std::size_t px = 0; px < reactive_.width(); ++px)
+            {
+                const float cx = (static_cast<float>(px) + 0.5f)
+                               / static_cast<float>(reactive_.width());
+                const float dx = cx - splash.x;
+                const float dy = cy - splash.y;
+                const float dist = std::sqrt(dx * dx + dy * dy);
+                if (dist > radius)
+                    continue;
+
+                // Soft falloff to the rim; an expanding splash is brightest at
+                // its edge, a fixed one at its centre.
+                const float shape = reaction.expand > 0.0f
+                                        ? 1.0f - std::fabs(dist / radius - 0.7f) / 0.7f
+                                        : 1.0f - dist / radius;
+                const float intensity = fade * (shape > 0.0f ? shape : 0.0f);
+                if (intensity <= 0.0f)
+                    continue;
+
+                Texel& dst = reactive_.at(px, py);
+                dst.r = std::max(dst.r, r * intensity);
+                dst.g = std::max(dst.g, g * intensity);
+                dst.b = std::max(dst.b, b * intensity);
+                dst.a = std::max(dst.a, intensity);
+            }
+        }
     }
 }
 
@@ -164,7 +272,12 @@ bool Engine::presentAll()
             continue;
         }
 
-        sample(*slot.device, slot.frame);
+        // Reactive participation is per device: a keypress ripple must not
+        // touch the mouse even though the mouse is in the ambient rotation.
+        const Canvas& source =
+            (reactiveActive_ && slot.config.participation.reactive) ? composed_
+                                                                   : canvas_;
+        sample(source, *slot.device, slot.frame);
 
         if (slot.config.brightness != 1.0f || config_.brightness != 1.0f)
         {
@@ -222,12 +335,29 @@ void Engine::tick()
     const bool animated = effect_ != nullptr && effect_->isAnimated();
     const bool needsRedraw = effect_ != nullptr && effect_->needsRedraw();
 
+    // A pending or live keypress wakes a static profile: Focus is idle until
+    // you type, then has to run until the flash has faded.
+    bool hasInput = reactiveActive_;
+    if (!hasInput)
+    {
+        std::lock_guard<std::mutex> lock(inputMutex_);
+        hasInput = !pendingKeys_.empty();
+    }
+
     // A static effect still has to keep presenting until every device has
     // confirmed the frame. Going idle the instant one render is done is what
     // let a dropped write strand a device on the previous profile's colours.
-    if (animated || needsRedraw || !renderedOnce_ || !settled_)
+    if (animated || needsRedraw || hasInput || !renderedOnce_ || !settled_)
     {
         renderCanvas(t, dt);
+        renderReactive(t);
+        if (reactiveActive_)
+        {
+            composed_ = canvas_;
+            composed_.composite(reactive_,
+                                effect_ != nullptr ? effect_->reaction().blend
+                                                   : BlendMode::Add);
+        }
         lastRender_ = now;
         renderedOnce_ = true;
         settled_ = presentAll();

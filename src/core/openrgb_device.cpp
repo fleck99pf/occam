@@ -2,6 +2,8 @@
 
 #include <utility>
 
+#include "core/key_names.hpp"
+
 namespace occam {
 
 OpenRgbDevice::OpenRgbDevice(openrgb::Client& client,
@@ -14,6 +16,7 @@ OpenRgbDevice::OpenRgbDevice(openrgb::Client& client,
       region_(region)
 {
     buildPositions();
+    buildKeyMap();
     scratch_.resize(positions_.size());
 }
 
@@ -74,6 +77,41 @@ void OpenRgbDevice::buildPositions()
             region_.x0 + t * (region_.x1 - region_.x0),
             (region_.y0 + region_.y1) * 0.5f};
     }
+}
+
+void OpenRgbDevice::buildKeyMap()
+{
+    // 256 virtual-key codes; -1 for anything this keyboard does not have.
+    keyToLed_.assign(256, -1);
+    if (layout_ != Layout::Matrix)
+        return;
+
+    for (int vk = 0; vk < 256; ++vk)
+    {
+        const char* wanted = ledNameForVirtualKey(vk);
+        if (wanted == nullptr)
+            continue;
+        for (std::size_t i = 0; i < controller_.ledNames.size(); ++i)
+        {
+            if (controller_.ledNames[i] == wanted)
+            {
+                keyToLed_[vk] = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+}
+
+bool OpenRgbDevice::keyPosition(int virtualKey, float& x, float& y) const
+{
+    if (virtualKey < 0 || virtualKey >= static_cast<int>(keyToLed_.size()))
+        return false;
+    const int led = keyToLed_[virtualKey];
+    if (led < 0 || static_cast<std::size_t>(led) >= positions_.size())
+        return false;
+    x = positions_[static_cast<std::size_t>(led)].x;
+    y = positions_[static_cast<std::size_t>(led)].y;
+    return true;
 }
 
 void OpenRgbDevice::ledPosition(std::size_t index, float& x, float& y) const

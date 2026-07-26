@@ -385,10 +385,11 @@ bool Client::listControllers(std::vector<Controller>& out)
         }
 
         const std::uint16_t ledCount = r.u16();
+        controller.ledNames.reserve(ledCount);
         for (std::uint16_t l = 0; l < ledCount && r.ok(); ++l)
         {
-            r.str();   // led name
-            r.skip(4); // led value
+            controller.ledNames.push_back(r.str());
+            r.skip(4);  // led value
         }
         controller.ledCount = ledCount;
 

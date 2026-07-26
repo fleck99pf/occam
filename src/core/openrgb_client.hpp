@@ -46,6 +46,10 @@ struct Controller
     std::vector<std::string> modeNames;
     std::int32_t activeMode = -1;
     std::vector<Zone> zones;
+
+    /// Per-LED names, e.g. "Key: A". These are how a keypress is mapped to a
+    /// physical LED: the matrix gives geometry, the names give identity.
+    std::vector<std::string> ledNames;
     std::uint32_t ledCount = 0;
 
     bool hasDirectMode() const;

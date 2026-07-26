@@ -56,6 +56,24 @@ public:
 
     /// Accent colour for the tray icon, so the icon says which profile is live.
     virtual Rgb accent() const { return Rgb{120, 120, 130}; }
+
+    /// How this effect responds to a keypress.
+    ///
+    /// One mechanism covers every profile's reactivity: Focus wants a tiny
+    /// radius and a fast fade so only the struck key lights, Vaporwave wants a
+    /// wide slow ripple. Same code, different numbers -- which is the point of
+    /// effects being code and profiles being parameters.
+    struct Reaction
+    {
+        bool enabled = false;
+        Rgb color{255, 255, 255};
+        float radius = 0.04f;      ///< Final radius, in canvas units.
+        float duration = 0.25f;    ///< Seconds from strike to fully faded.
+        float expand = 0.0f;       ///< 0 = fixed size, 1 = grows to `radius`.
+        BlendMode blend = BlendMode::Add;
+    };
+
+    virtual Reaction reaction() const { return Reaction{}; }
 };
 
 /// Every LED black. Not a hand-back to the device's own effect, which would
@@ -84,6 +102,20 @@ public:
     int preferredTickHz() const override { return 10; }
     Rgb accent() const override { return Rgb{90, 130, 200}; }
 
+    /// Only the key you pressed, gone in a quarter second. No ripple, no
+    /// neighbours -- the whole point of this profile is not being noticed.
+    Reaction reaction() const override
+    {
+        Reaction r;
+        r.enabled = true;
+        r.color = Rgb{180, 215, 255};
+        r.radius = 0.035f;
+        r.duration = 0.25f;
+        r.expand = 0.0f;
+        r.blend = BlendMode::Add;
+        return r;
+    }
+
 private:
     float period_ = 30.0f;
     float depth_ = 0.06f;
@@ -99,6 +131,18 @@ public:
     const char* name() const override { return "plasma"; }
     void render(Canvas& canvas, float t, float dt) override;
     Rgb accent() const override { return Rgb{60, 190, 220}; }
+
+    Reaction reaction() const override
+    {
+        Reaction r;
+        r.enabled = true;
+        r.color = Rgb{255, 255, 255};
+        r.radius = 0.22f;
+        r.duration = 0.6f;
+        r.expand = 1.0f;
+        r.blend = BlendMode::Screen;
+        return r;
+    }
 
 private:
     float speed_ = 0.15f;

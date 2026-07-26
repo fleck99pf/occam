@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,13 @@ public:
     /// Run one iteration: render if needed, present to devices, then pace.
     void tick();
 
+    /// Queue a keypress. Called from the UI thread; the render thread drains it.
+    ///
+    /// Takes a virtual-key code only so it can be resolved to a position by
+    /// whichever attached device owns that key. Nothing downstream ever sees
+    /// the key again -- it becomes a coordinate immediately.
+    void postKey(int virtualKey);
+
     /// Hand every device back to whatever it does on its own.
     void shutdown();
 
@@ -76,14 +84,27 @@ public:
 
 private:
     void renderCanvas(float t, float dt);
+    void renderReactive(float t);
+    bool resolveKey(int virtualKey, float& x, float& y) const;
 
     /// Push the current canvas to every device.
     /// Returns true once every enabled device has settled on this frame.
     bool presentAll();
-    void sample(const IRgbDevice& device, std::vector<Rgb>& out) const;
+    void sample(const Canvas& canvas, const IRgbDevice& device,
+                std::vector<Rgb>& out) const;
+
+    /// One live keypress reaction.
+    struct Splash
+    {
+        float x = 0.0f;
+        float y = 0.0f;
+        float born = 0.0f;
+    };
 
     Config config_;
-    Canvas canvas_;
+    Canvas canvas_;      ///< Ambient base layer.
+    Canvas reactive_;    ///< Keypress layer, composited on top.
+    Canvas composed_;    ///< canvas_ + reactive_, for reactive-participating devices.
     std::unique_ptr<IEffect> effect_;
     std::vector<DeviceSlot> slots_;
     FrameTimer timer_;
@@ -96,6 +117,13 @@ private:
     /// Whether every device has confirmed the current frame. Cleared on every
     /// effect change so a new profile is always driven home.
     bool settled_ = false;
+
+    /// Keys arrive on the UI thread and are consumed on the render thread. The
+    /// raw-input handler must not block, so it only appends under a brief lock.
+    mutable std::mutex inputMutex_;
+    std::vector<int> pendingKeys_;
+    std::vector<Splash> splashes_;
+    bool reactiveActive_ = false;
 };
 
 }  // namespace occam

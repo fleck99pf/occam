@@ -14,6 +14,8 @@ add_library(occam_core STATIC
     frame_timer.hpp
     json.cpp
     json.hpp
+    key_names.cpp
+    key_names.hpp
     leviathan_device.cpp
     leviathan_device.hpp
     openrgb_client.cpp

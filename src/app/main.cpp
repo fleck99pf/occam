@@ -1,6 +1,8 @@
 #include <windows.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 
@@ -129,6 +131,107 @@ int selfTest(occam::Engine& engine)
     return clean ? 0 : 1;
 }
 
+/// Check that keypresses map to LEDs, and that reactivity honours per-device
+/// participation -- a keypress must not touch the mouse.
+int keyTest(occam::Engine& engine)
+{
+    engine.setEffect(occam::profiles()[occam::profileIndex("focus")].create());
+
+    int mapped = 0;
+    for (std::size_t i = 0; i < engine.deviceCount(); ++i)
+    {
+        const auto& slot = engine.slot(i);
+        int found = 0;
+        for (int vk = 0; vk < 256; ++vk)
+        {
+            float x = 0.0f;
+            float y = 0.0f;
+            if (slot.device->keyPosition(vk, x, y))
+                ++found;
+        }
+        if (found > 0)
+            std::printf("  %-26s maps %d virtual keys to LEDs\n",
+                        slot.device->name().c_str(), found);
+        mapped += found;
+    }
+    if (mapped == 0)
+    {
+        std::printf("\nFAIL: no device mapped any key\n");
+        return 1;
+    }
+
+    // Measure how much each device moves over a sample window with no input.
+    // Focus breathes, so its ambient colour drifts on its own -- without this
+    // control, that drift is indistinguishable from a reaction, and the mouse
+    // gets accused of leaking when it is only breathing.
+    const auto measure = [&engine](bool withKeys) {
+        for (int i = 0; i < 20; ++i)
+            engine.tick();
+
+        std::vector<std::vector<occam::Rgb>> before;
+        for (std::size_t i = 0; i < engine.deviceCount(); ++i)
+            before.push_back(engine.slot(i).lastPresented);
+
+        if (withKeys)
+            for (int vk : {'A', 'S', 'D', 'F', 'J', 'K'})
+                engine.postKey(vk);
+
+        std::vector<int> peak(engine.deviceCount(), 0);
+        for (int step = 0; step < 8; ++step)
+        {
+            engine.tick();
+            for (std::size_t i = 0; i < engine.deviceCount(); ++i)
+            {
+                const auto& frame = engine.slot(i).lastPresented;
+                if (frame.size() != before[i].size())
+                    continue;
+                for (std::size_t l = 0; l < frame.size(); ++l)
+                {
+                    const int d = std::abs(int(frame[l].r) - int(before[i][l].r))
+                                + std::abs(int(frame[l].g) - int(before[i][l].g))
+                                + std::abs(int(frame[l].b) - int(before[i][l].b));
+                    peak[i] = std::max(peak[i], d);
+                }
+            }
+        }
+        return peak;
+    };
+
+    const std::vector<int> drift = measure(false);
+    const std::vector<int> reacted = measure(true);
+
+    bool pass = true;
+    for (std::size_t i = 0; i < engine.deviceCount(); ++i)
+    {
+        const auto& slot = engine.slot(i);
+        const bool wantsReactive = slot.config.participation.reactive;
+        const int attributable = reacted[i] - drift[i];
+
+        std::printf("  %-26s reactive=%-3s drift %3d, with keys %3d -> from input %d\n",
+                    slot.device->name().c_str(), wantsReactive ? "yes" : "no",
+                    drift[i], reacted[i], attributable);
+
+        // A margin over measured drift, so ordinary breathing never trips this.
+        constexpr int kMargin = 6;
+
+        if (!wantsReactive && attributable > kMargin)
+        {
+            std::printf("      <-- FAIL: reacted despite reactive=false\n");
+            pass = false;
+        }
+        if (wantsReactive && slot.device->layout() == occam::Layout::Matrix
+            && attributable <= kMargin)
+        {
+            std::printf("      <-- FAIL: keyboard did not react to a keypress\n");
+            pass = false;
+        }
+    }
+
+    std::printf("\n%s\n", pass ? "PASS: reactivity respected participation"
+                               : "FAIL: reactivity did not respect participation");
+    return pass ? 0 : 1;
+}
+
 int main(int argc, char** argv)
 {
     std::printf("%s %s\n\n", occam::kProjectName, occam::kVersion);
@@ -147,6 +250,13 @@ int main(int argc, char** argv)
     if (argc > 1 && std::string(argv[1]) == "selftest")
     {
         const int result = selfTest(engine);
+        engine.shutdown();
+        return result;
+    }
+
+    if (argc > 1 && std::string(argv[1]) == "keytest")
+    {
+        const int result = keyTest(engine);
         engine.shutdown();
         return result;
     }
