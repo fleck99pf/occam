@@ -10,6 +10,8 @@ add_executable(occam
     app_state.cpp
     app_state.hpp
     main.cpp
+    openrgb_service.cpp
+    openrgb_service.hpp
     profiles.cpp
     profiles.hpp
     tray.cpp

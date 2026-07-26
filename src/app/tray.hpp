@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <thread>
@@ -46,6 +47,7 @@ private:
     void selectProfile(std::size_t index);
     void updateIcon();
     void buildSwatches();
+    void onDeviceChange();
     void startEngineThread();
     void stopEngineThread();
 
@@ -61,6 +63,15 @@ private:
     void* singleInstanceMutex_ = nullptr;
     bool iconAdded_ = false;
     bool traceInput_ = false;
+
+    /// Whether each OpenRGB-backed device was on the USB bus last time we
+    /// looked. A restart is triggered by an absent->present transition, not by
+    /// any USB event: WM_DEVICECHANGE fires for every stick and dock, and
+    /// bouncing a system service on all of them would be indefensible.
+    bool ornataPresent_ = false;
+    bool basiliskPresent_ = false;
+    bool serviceControllable_ = false;
+    std::chrono::steady_clock::time_point lastServiceRestart_{};
     unsigned long long keysSeen_ = 0;
 
     Engine* engine_ = nullptr;

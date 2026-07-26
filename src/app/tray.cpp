@@ -1,6 +1,9 @@
 #include "tray.hpp"
 
 #include "app_state.hpp"
+#include "openrgb_service.hpp"
+
+#include "core/win_hid.hpp"
 
 #include <windows.h>
 
@@ -9,6 +12,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
+#include <thread>
 #include <vector>
 
 namespace occam {
@@ -398,6 +403,13 @@ bool TrayApp::initialise(Engine& engine, const std::string& startProfile)
     pendingProfile_.store(activeProfile_);
     engine_->setEffect(profiles()[activeProfile_].create());
 
+    ornataPresent_ = !hid::enumerate(0x1532, 0x025D).empty();
+    basiliskPresent_ = !hid::enumerate(0x1532, 0x0099).empty();
+    serviceControllable_ = openrgb_service::canControl();
+    std::printf("  OpenRGB service restart on hotplug: %s\n",
+                serviceControllable_ ? "available"
+                                     : "UNAVAILABLE (needs elevation)");
+
     buildSwatches();
     updateIcon();
 
@@ -445,6 +457,76 @@ void TrayApp::updateIcon()
 
     if (previous != nullptr)
         DestroyIcon(previous);
+}
+
+void TrayApp::onDeviceChange()
+{
+    if (engine_ == nullptr)
+        return;
+
+    // Always let the engine re-check; that part is cheap and covers the
+    // soundbar, which we drive ourselves and which recovers on its own.
+    engine_->notifyDeviceChange();
+
+    // OpenRGB is the one that cannot recover. It opens handles at detection and
+    // never re-detects, so after a KVM switch it holds a dead handle while
+    // still listing the controller -- writes succeed and light nothing. There
+    // is no way to detect that through the SDK, so the trigger has to be the
+    // observable event instead: one of its devices reappearing on the USB bus.
+    const bool ornata =
+        !hid::enumerate(0x1532, 0x025D).empty();
+    const bool basilisk =
+        !hid::enumerate(0x1532, 0x0099).empty();
+
+    const bool arrived = (ornata && !ornataPresent_) || (basilisk && !basiliskPresent_);
+    ornataPresent_ = ornata;
+    basiliskPresent_ = basilisk;
+
+    if (!arrived)
+        return;
+
+    if (!serviceControllable_)
+    {
+        std::printf("[openrgb] %s returned, but this process cannot restart the "
+                    "OpenRGB service (not elevated). Its lighting will stay dead "
+                    "until the service is restarted by hand.\n",
+                    ornata ? "keyboard" : "mouse");
+        std::fflush(stdout);
+        return;
+    }
+
+    // Throttle hard. A restart takes seconds and drops all OpenRGB lighting
+    // while it runs, and a device that bounces must not put us in a loop.
+    const auto now = std::chrono::steady_clock::now();
+    if (lastServiceRestart_.time_since_epoch().count() != 0
+        && now - lastServiceRestart_ < std::chrono::seconds(30))
+    {
+        std::printf("[openrgb] device returned, but a restart ran recently; "
+                    "skipping\n");
+        std::fflush(stdout);
+        return;
+    }
+    lastServiceRestart_ = now;
+
+    // Off the message thread: this blocks for seconds, and a stalled message
+    // loop means a frozen tray icon and a system that thinks we have hung.
+    std::thread([this] {
+        std::printf("[openrgb] device returned; restarting the service\n");
+        std::fflush(stdout);
+
+        std::string error;
+        if (!openrgb_service::restart(error))
+            std::printf("[openrgb] restart failed: %s\n", error.c_str());
+        else
+            std::printf("[openrgb] service restarted\n");
+        std::fflush(stdout);
+
+        // Give it a moment to finish detecting hardware before we re-resolve;
+        // querying mid-detection reports devices missing.
+        std::this_thread::sleep_for(std::chrono::seconds(3));
+        if (engine_ != nullptr)
+            engine_->notifyDeviceChange();
+    }).detach();
 }
 
 void TrayApp::startEngineThread()
@@ -574,8 +656,7 @@ long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
         // alternative is registering interface notifications for devices that
         // may not exist yet -- which is precisely the case that matters, since
         // the soundbar leaves the bus entirely when idle.
-        if (engine_ != nullptr)
-            engine_->notifyDeviceChange();
+        onDeviceChange();
         return TRUE;
 
     case WM_INPUT:
