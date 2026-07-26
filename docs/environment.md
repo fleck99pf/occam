@@ -41,6 +41,27 @@ A 91-byte feature report is the signature of a Razer control interface: the
 90-byte Razer frame plus the leading HID report-id byte. Nothing else on these
 devices uses that size, which is what `find_control_interfaces()` keys on.
 
+### State after removing Razer software
+
+Synapse, Chroma, Cortex and Axon were uninstalled on 2026-07-25. Verified after
+a reboot:
+
+| Check | Result |
+|---|---|
+| Razer services / processes | none |
+| Basilisk polling rate | **500 Hz, survived** |
+| Basilisk DPI + stages | 1600, five stages, survived |
+| Device mode | reset itself to `0x00` (normal) — no action needed |
+| Writes to the Leviathan | zero; the device is exclusively ours |
+| OpenRGB | unaffected: protocol 4, all four devices, both targets in Direct |
+| Ornata control interface | **still `ERROR_ACCESS_DENIED`** |
+
+The polling rate was the one setting genuinely at risk, since its command exposes
+no way to check what is stored versus merely active. It persisted.
+
+Three inert PnP nodes remain registered (`RZCONTROL` x2, `RZVIRTUAL` x1) with no
+services or drivers behind them. Harmless; not worth hand-removing.
+
 ### Access denied on the keyboard, and why OpenRGB gets around it
 
 Windows refuses write access to HID collections it treats as the system keyboard
@@ -55,6 +76,12 @@ This is a load-bearing detail for Phase 2: the controller runs as a normal
 logon-time Scheduled Task in the user's session, so it **cannot** fall back to
 direct HID for the keyboard. Going through OpenRGB is not a convenience there,
 it is the only option short of running our own process elevated.
+
+Confirmed after Razer software was fully uninstalled: the interface is *still*
+access-denied. The restriction is Windows refusing write access to the system
+keyboard, not a Razer filter driver that removal would have cleared. Nobody
+should spend time looking for a direct-HID shortcut to the Ornata — there isn't
+one at user privilege.
 
 ### The Leviathan leaves the USB bus
 

@@ -89,7 +89,9 @@ The Leviathan is not on the KVM, but **it is not always connected either**: obse
 
 **Phase 4 — packaging.** Scheduled Task install/uninstall (run-at-logon, restart-on-failure), config location under `%PROGRAMDATA%` or similar, and a documented path to remove Synapse entirely.
 
-> **Synapse is now safe to uninstall.** The gate on this was Phase 1: Synapse was the only thing that could drive the Leviathan, and the probe decoded the protocol by observing it. That is done and the decode is confirmed by driving the device ourselves, so Synapse is no longer the sole source of ground truth. Keep `docs/razer-protocol.md` as the record — it is what replaces Synapse's knowledge. Uninstalling is in fact now *required* for Phase 2 on the Leviathan, since Synapse overwrites the device every 5 seconds and cannot be made idle.
+> **Razer software was fully uninstalled on 2026-07-25** (Synapse, Chroma, Cortex, Axon), and the resulting state is verified in `docs/environment.md`. The Basilisk kept its onboard pointer settings including the deliberate 500 Hz polling rate; device mode reset itself to normal; nothing writes to the Leviathan any more; OpenRGB is unaffected. The Ornata's control interface is **still** access-denied, confirming that restriction is Windows', not Razer's — do not go looking for a direct-HID path to the keyboard.
+
+> **Historical note — Synapse was safe to uninstall.** The gate on this was Phase 1: Synapse was the only thing that could drive the Leviathan, and the probe decoded the protocol by observing it. That is done and the decode is confirmed by driving the device ourselves, so Synapse is no longer the sole source of ground truth. Keep `docs/razer-protocol.md` as the record — it is what replaces Synapse's knowledge. Uninstalling is in fact now *required* for Phase 2 on the Leviathan, since Synapse overwrites the device every 5 seconds and cannot be made idle.
 
 **Phase 5 (stretch) — game takeover.** IPC surface + a demo integration.
 

@@ -190,8 +190,29 @@ capture, where two frames 15ms apart differ only in `arg[2]`.
 rows turned the soundbar magenta. Writes are accepted with `status=success`, and
 reading the frame back returns our own bytes.
 
-Note that Synapse reasserts its own state every five seconds (see above), so a
-written colour reverts unless Synapse is stopped or we keep rewriting.
+With Razer software uninstalled this is now unconditional: writing a colour holds
+indefinitely, and polling shows zero writes from anything else. (While Synapse
+was installed it reasserted every five seconds, so a written colour reverted.)
+
+### Effect select: `class=0x0F id=0x02`
+
+With nothing driving it, the device's last transaction is:
+
+```
+class=0x0F id=0x02 size=6 args=01 00 03 00 00 00
+```
+
+This is the effect-select command, and `arg[2]=0x03` is spectrum cycle — the
+hardware effect the soundbar falls back to when no software is controlling it.
+
+Two things follow. First, it gives us a clean way to hand the device back to its
+own animation on shutdown, rather than leaving the lights frozen on whatever
+frame we wrote last. Second, and usefully, **no mode change is needed before
+driving it**: per-LED `id=0x03` frames are accepted directly from spectrum-cycle
+mode and take effect immediately.
+
+Other effect ids are not yet mapped. `0x03` is the only one observed, because it
+is the only one the device selects on its own.
 
 ### Procedure for capturing a new state
 
