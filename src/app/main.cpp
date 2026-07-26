@@ -73,6 +73,35 @@ void sampleDevice(const occam::Canvas& canvas, const occam::IRgbDevice& device,
     }
 }
 
+/// Unmistakable diagnostic: flat saturated colours, three seconds each.
+///
+/// A hue sweep is a poor test for the soundbar, because a rainbow averaged
+/// across a diffuse bar looks exactly like the device's own spectrum cycle. A
+/// held solid colour cannot be confused with it.
+void renderSolidSteps(occam::Canvas& canvas, float t, const char*& label)
+{
+    struct Step { occam::Rgb color; const char* name; };
+    static const Step steps[] = {
+        {{255, 0, 0}, "RED"},
+        {{0, 255, 0}, "GREEN"},
+        {{0, 0, 255}, "BLUE"},
+        {{255, 255, 255}, "WHITE"},
+    };
+
+    const int index = static_cast<int>(t / 3.0f) % 4;
+    const occam::Rgb c = steps[index].color;
+    label = steps[index].name;
+
+    const occam::Texel texel{
+        static_cast<float>(c.r) / 255.0f,
+        static_cast<float>(c.g) / 255.0f,
+        static_cast<float>(c.b) / 255.0f,
+        1.0f};
+    for (std::size_t y = 0; y < canvas.height(); ++y)
+        for (std::size_t x = 0; x < canvas.width(); ++x)
+            canvas.at(x, y) = texel;
+}
+
 /// Placeholder plasma, to exercise the pipeline before the real effects land.
 void renderPlasma(occam::Canvas& canvas, float t)
 {
@@ -95,9 +124,13 @@ void renderPlasma(occam::Canvas& canvas, float t)
 
 }  // namespace
 
-int main()
+int main(int argc, char** argv)
 {
     std::printf("%s %s\n\n", occam::kProjectName, occam::kVersion);
+
+    // `occam solid` steps through flat colours instead of the plasma, so the
+    // soundbar can be told apart from its own spectrum-cycle effect.
+    const bool solidMode = argc > 1 && std::string(argv[1]) == "solid";
 
     std::vector<std::unique_ptr<occam::IRgbDevice>> devices;
 
@@ -177,6 +210,8 @@ int main()
 
     occam::Canvas canvas(32, 12);
     std::vector<std::vector<occam::Rgb>> frames(devices.size());
+    std::vector<int> failures(devices.size(), 0);
+    std::vector<int> presented(devices.size(), 0);
 
     constexpr float kSeconds = 20.0f;
     std::printf("\nanimating all %zu device(s) from one canvas for %.0fs...\n",
@@ -184,6 +219,7 @@ int main()
 
     const auto start = std::chrono::steady_clock::now();
     int ticks = 0;
+    const char* lastLabel = nullptr;
     while (true)
     {
         const float elapsed = std::chrono::duration<float>(
@@ -191,12 +227,28 @@ int main()
         if (elapsed > kSeconds)
             break;
 
-        renderPlasma(canvas, elapsed);
+        if (solidMode)
+        {
+            const char* label = "";
+            renderSolidSteps(canvas, elapsed, label);
+            if (label != lastLabel)
+            {
+                std::printf("  [%4.1fs] all devices -> %s\n", elapsed, label);
+                lastLabel = label;
+            }
+        }
+        else
+        {
+            renderPlasma(canvas, elapsed);
+        }
 
         for (std::size_t i = 0; i < devices.size(); ++i)
         {
             sampleDevice(canvas, *devices[i], frames[i]);
-            devices[i]->present(frames[i]);
+            if (!devices[i]->present(frames[i]))
+                ++failures[i];
+            else
+                ++presented[i];
         }
         ++ticks;
 
@@ -205,9 +257,16 @@ int main()
 
     std::printf("%d ticks in %.0fs (%.1f fps)\n", ticks, kSeconds,
                 static_cast<float>(ticks) / kSeconds);
+    for (std::size_t i = 0; i < devices.size(); ++i)
+        std::printf("  %-26s presented %d, failed %d, available=%s\n",
+                    devices[i]->name().c_str(), presented[i], failures[i],
+                    devices[i]->available() ? "yes" : "no");
 
+    std::printf("holding the last frame for 10s -- watch the devices now\n");
+    std::this_thread::sleep_for(std::chrono::seconds(10));
+
+    std::printf("handing back to hardware effects\n");
     for (auto& device : devices)
         device->releaseToHardware();
-    std::printf("done\n");
     return 0;
 }
