@@ -77,7 +77,7 @@ it doubles as a pre-flight check for Phase 2.
 ## Tests
 
 ```
-build\msvc-x64in\Release\occam_tests.exe    # pure logic, no hardware
+build\msvc-x64\bin\Release\occam_tests.exe   # pure logic, no hardware
 occam selftest                                 # every device dark on Off
 occam keytest                                  # keypress mapping + participation
 occam hotplugtest                              # drop each device, confirm recovery
