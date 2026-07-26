@@ -7,6 +7,8 @@ configure_file("${CMAKE_SOURCE_DIR}/assets/occam.ico"
 configure_file(occam.rc "${CMAKE_CURRENT_BINARY_DIR}/occam.rc" COPYONLY)
 
 add_executable(occam
+    app_state.cpp
+    app_state.hpp
     main.cpp
     profiles.cpp
     profiles.hpp

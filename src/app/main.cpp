@@ -11,6 +11,7 @@
 #include "core/openrgb_client.hpp"
 #include "core/openrgb_device.hpp"
 #include "occam/version.hpp"
+#include "app_state.hpp"
 #include "profiles.hpp"
 #include "tray.hpp"
 
@@ -234,6 +235,12 @@ int keyTest(occam::Engine& engine)
 
 int main(int argc, char** argv)
 {
+    // Unbuffer stdout. Redirected output is otherwise block-buffered, and this
+    // process then blocks in a message loop for hours, so startup diagnostics
+    // would never reach the file. _IOLBF is not an option: the Windows CRT
+    // treats line buffering as full buffering, which is why this is _IONBF.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+
     std::printf("%s %s\n\n", occam::kProjectName, occam::kVersion);
 
     occam::Config config = occam::Config::defaults();
@@ -261,8 +268,23 @@ int main(int argc, char** argv)
         return result;
     }
 
+    // An explicit --profile wins; otherwise restore whatever was last chosen;
+    // otherwise fall back to a sensible default.
+    std::string startProfile;
+    for (int i = 1; i + 1 < argc; ++i)
+        if (std::string(argv[i]) == "--profile")
+            startProfile = argv[i + 1];
+
+    if (startProfile.empty())
+        startProfile = occam::AppState::load().profileId;
+    if (startProfile.empty())
+        startProfile = "focus";
+
+    std::printf("\nstarting on profile: %s\n",
+                occam::profiles()[occam::profileIndex(startProfile.c_str())].label);
+
     occam::TrayApp app;
-    if (!app.initialise(engine, "focus"))
+    if (!app.initialise(engine, startProfile))
     {
         std::printf("\nAnother instance is already running.\n");
         return 1;

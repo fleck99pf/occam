@@ -25,6 +25,15 @@ public:
 
     bool run(Value& out)
     {
+        // Skip a UTF-8 byte-order mark. Windows editors add one routinely --
+        // Notepad and PowerShell's utf8 encoding both do -- and a config file
+        // meant to be hand-edited must not break the first time someone saves
+        // it with the wrong tool.
+        if (text_.size() >= 3 && static_cast<unsigned char>(text_[0]) == 0xEF
+            && static_cast<unsigned char>(text_[1]) == 0xBB
+            && static_cast<unsigned char>(text_[2]) == 0xBF)
+            pos_ = 3;
+
         skipSpace();
         if (!parseValue(out))
             return false;

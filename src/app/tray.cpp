@@ -1,5 +1,7 @@
 #include "tray.hpp"
 
+#include "app_state.hpp"
+
 #include <windows.h>
 
 #include <shellapi.h>
@@ -478,6 +480,12 @@ void TrayApp::selectProfile(std::size_t index)
     activeProfile_ = index;
     pendingProfile_.store(index);  // engine thread picks this up next tick
     updateIcon();
+
+    // Remember the choice for next launch. A failure here is deliberately
+    // ignored: not remembering a profile is not worth interrupting anyone over.
+    AppState state;
+    state.profileId = profiles()[index].id;
+    state.save();
 }
 
 void TrayApp::showMenu()
