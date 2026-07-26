@@ -1,4 +1,4 @@
-add_library(occam_core STATIC
+﻿add_library(occam_core STATIC
     canvas.cpp
     canvas.hpp
     color.cpp
@@ -8,6 +8,7 @@ add_library(occam_core STATIC
     device.hpp
     effect.cpp
     effect.hpp
+    effects_extra.cpp
     engine.cpp
     engine.hpp
     frame_timer.cpp
@@ -27,5 +28,5 @@ add_library(occam_core STATIC
 
 target_link_libraries(occam_core PUBLIC setupapi hid ws2_32)
 
-# Headers are included as "core/…" so the include root is src/, not src/core.
+# Headers are included as "core/â€¦" so the include root is src/, not src/core.
 target_include_directories(occam_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")

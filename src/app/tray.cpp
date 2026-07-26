@@ -222,6 +222,89 @@ HBITMAP buildSwatch(Rgb color, int size)
     return bitmap;
 }
 
+/// The RGB ring on its own, for the menu's title row.
+HBITMAP buildRingBitmap(int size)
+{
+    BITMAPV5HEADER header{};
+    header.bV5Size = sizeof(header);
+    header.bV5Width = size;
+    header.bV5Height = -size;
+    header.bV5Planes = 1;
+    header.bV5BitCount = 32;
+    header.bV5Compression = BI_BITFIELDS;
+    header.bV5RedMask = 0x00FF0000;
+    header.bV5GreenMask = 0x0000FF00;
+    header.bV5BlueMask = 0x000000FF;
+    header.bV5AlphaMask = 0xFF000000;
+
+    void* bits = nullptr;
+    HDC screen = GetDC(nullptr);
+    HBITMAP bitmap = CreateDIBSection(screen, reinterpret_cast<BITMAPINFO*>(&header),
+                                      DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, screen);
+    if (bitmap == nullptr || bits == nullptr)
+        return nullptr;
+
+    const int super = 4;
+    const double centre = (size - 1) / 2.0;
+    const double outer = size * 0.46;
+    const double inner = size * 0.26;
+    const double gapCentre = 215.0 * 3.14159265358979 / 180.0;
+    const double gapHalf = 34.0 * 3.14159265358979 / 180.0;
+    auto* pixels = static_cast<std::uint32_t*>(bits);
+
+    for (int y = 0; y < size; ++y)
+    {
+        for (int x = 0; x < size; ++x)
+        {
+            double cover = 0.0;
+            double sr = 0.0;
+            double sg = 0.0;
+            double sb = 0.0;
+            for (int sy = 0; sy < super; ++sy)
+            {
+                for (int sx = 0; sx < super; ++sx)
+                {
+                    const double dx = x + (sx + 0.5) / super - 0.5 - centre;
+                    const double dy = y + (sy + 0.5) / super - 0.5 - centre;
+                    const double radius = std::sqrt(dx * dx + dy * dy);
+                    if (radius < inner || radius > outer)
+                        continue;
+                    double angle = std::atan2(dy, dx);
+                    if (angle < 0.0)
+                        angle += 2.0 * 3.14159265358979;
+                    const double delta = std::fabs(
+                        std::fmod(angle - gapCentre + 3.0 * 3.14159265358979,
+                                  2.0 * 3.14159265358979) - 3.14159265358979);
+                    if (delta < gapHalf)
+                        continue;
+                    const double hue =
+                        std::fmod(angle / (2.0 * 3.14159265358979) + 0.55, 1.0);
+                    const Rgb ring = fromHsv(static_cast<float>(hue), 0.85f, 1.0f);
+                    cover += 1.0;
+                    sr += ring.r / 255.0;
+                    sg += ring.g / 255.0;
+                    sb += ring.b / 255.0;
+                }
+            }
+
+            const std::size_t index = static_cast<std::size_t>(y) * size + x;
+            if (cover <= 0.0)
+            {
+                pixels[index] = 0;
+                continue;
+            }
+            const double alpha = cover / (super * super);
+            const auto channel = [&](double sum) {
+                return static_cast<std::uint32_t>(sum / cover * alpha * 255.0 + 0.5);
+            };
+            pixels[index] = (static_cast<std::uint32_t>(alpha * 255.0 + 0.5) << 24)
+                          | (channel(sr) << 16) | (channel(sg) << 8) | channel(sb);
+        }
+    }
+    return bitmap;
+}
+
 NOTIFYICONDATAW makeNotifyData(HWND hwnd)
 {
     NOTIFYICONDATAW data{};
@@ -249,6 +332,8 @@ TrayApp::~TrayApp()
     for (void* swatch : swatches_)
         if (swatch != nullptr)
             DeleteObject(static_cast<HBITMAP>(swatch));
+    if (titleIcon_ != nullptr)
+        DeleteObject(static_cast<HBITMAP>(titleIcon_));
     if (hwnd_ != nullptr)
         DestroyWindow(static_cast<HWND>(hwnd_));
     if (singleInstanceMutex_ != nullptr)
@@ -330,6 +415,10 @@ void TrayApp::buildSwatches()
     const int size = GetSystemMetrics(SM_CXMENUCHECK);
     for (const Profile& profile : profiles())
         swatches_.push_back(buildSwatch(profile.create()->accent(), size));
+
+    // The menu title carries the app's own ring mark rather than a profile
+    // colour, since it identifies the application, not the current state.
+    titleIcon_ = buildRingBitmap(size);
 }
 
 void TrayApp::updateIcon()
@@ -396,6 +485,20 @@ void TrayApp::showMenu()
     HMENU menu = CreatePopupMenu();
     if (menu == nullptr)
         return;
+
+    // A non-interactive title, so the menu identifies itself. Disabled rather
+    // than merely unclickable, which is what makes it read as a heading instead
+    // of an option that does nothing.
+    AppendMenuW(menu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, L"occam");
+    if (titleIcon_ != nullptr)
+    {
+        MENUITEMINFOW titleInfo{};
+        titleInfo.cbSize = sizeof(titleInfo);
+        titleInfo.fMask = MIIM_BITMAP;
+        titleInfo.hbmpItem = static_cast<HBITMAP>(titleIcon_);
+        SetMenuItemInfoW(menu, 0, TRUE, &titleInfo);
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     const auto& list = profiles();
     for (std::size_t i = 0; i < list.size(); ++i)

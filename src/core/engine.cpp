@@ -152,20 +152,30 @@ void Engine::renderReactive(float t)
         keys.swap(pendingKeys_);
     }
 
-    if (reaction.enabled)
+    for (int vk : keys)
     {
-        for (int vk : keys)
+        float x = 0.0f;
+        float y = 0.0f;
+        if (!resolveKey(vk, x, y))
+            continue;
+
+        // Effects get the event too, not just the splash layer. Game of Life
+        // seeds cells from keypresses, so for it the interaction *is* the
+        // effect rather than an overlay on top of one.
+        if (effect_ != nullptr)
         {
-            float x = 0.0f;
-            float y = 0.0f;
-            if (resolveKey(vk, x, y))
-                splashes_.push_back(Splash{x, y, t});
+            InputEvent event;
+            event.x = x;
+            event.y = y;
+            effect_->onInput(event);
         }
+
+        if (reaction.enabled)
+            splashes_.push_back(Splash{x, y, t});
     }
-    else
-    {
+
+    if (!reaction.enabled)
         splashes_.clear();
-    }
 
     // Retire finished splashes before drawing, so a long-dead one cannot keep
     // the engine awake.

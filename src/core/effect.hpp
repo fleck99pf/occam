@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "core/canvas.hpp"
 
@@ -172,6 +174,179 @@ public:
 private:
     float speed_ = 0.15f;
     float scale_ = 2.2f;
+};
+
+/// Deterministic noise. Effects need repeatable pseudo-randomness for static
+/// patterns like circuit traces, and a shared helper keeps that out of each
+/// effect's body.
+float hashNoise(int x, int y, int seed = 0);
+
+/// Sunset over a perspective grid.
+///
+/// Uses the desk layout directly: the soundbar sits above the keyboard, so the
+/// sky band carries the gradient and the drifting sun while the keyboard draws
+/// the grid receding to a horizon. This is the profile that most depends on the
+/// two devices being treated as one canvas.
+class VaporwaveEffect final : public IEffect
+{
+public:
+    const char* name() const override { return "vaporwave"; }
+    void render(Canvas& canvas, float t, float dt) override;
+    Rgb accent() const override { return Rgb{240, 90, 200}; }
+
+    Reaction reaction() const override
+    {
+        Reaction r;
+        r.enabled = true;
+        r.color = Rgb{80, 240, 255};   // cyan over the magenta base
+        r.radius = 0.9f;
+        r.duration = 0.8f;
+        r.expand = 1.0f;
+        r.thickness = 0.22f;
+        r.blend = BlendMode::Screen;
+        return r;
+    }
+
+private:
+    float horizon_ = 0.34f;   ///< Canvas y where sky meets ground.
+    float scroll_ = 0.35f;    ///< Grid lines per second toward the viewer.
+};
+
+/// Dim static traces with occasional pulses running along them.
+///
+/// The base pattern never moves, which is what keeps it calm; all the motion is
+/// a handful of pulses travelling paths that were already there.
+class CircuitEffect final : public IEffect
+{
+public:
+    const char* name() const override { return "circuit"; }
+    void render(Canvas& canvas, float t, float dt) override;
+    int preferredTickHz() const override { return 30; }
+    Rgb accent() const override { return Rgb{40, 200, 190}; }
+
+    Reaction reaction() const override
+    {
+        Reaction r;
+        r.enabled = true;
+        r.color = Rgb{120, 255, 235};
+        r.radius = 0.12f;
+        r.duration = 0.45f;
+        r.softness = 2.0f;
+        r.blend = BlendMode::Add;
+        return r;
+    }
+
+private:
+    struct Pulse
+    {
+        int track = 0;        ///< Which row carries it.
+        float position = 0.0f;
+        float speed = 0.35f;
+        bool active = false;
+    };
+
+    static constexpr int kPulseCount = 5;
+    Pulse pulses_[kPulseCount]{};
+    float spawnTimer_ = 0.0f;
+    unsigned seed_ = 0x9E3779B9u;
+};
+
+/// Conway's Game of Life, seeded by typing.
+///
+/// 6x22 is a genuinely good size for Life rather than a compromise, and
+/// keypresses seeding live cells means typing feeds the simulation: the
+/// interaction and the artwork are the same thing. Settles into still lifes and
+/// blinkers when left alone.
+class LifeEffect final : public IEffect
+{
+public:
+    LifeEffect();
+
+    const char* name() const override { return "life"; }
+    void render(Canvas& canvas, float t, float dt) override;
+    void onInput(const InputEvent& event) override;
+    int preferredTickHz() const override { return 30; }
+    Rgb accent() const override { return Rgb{120, 220, 120}; }
+
+    Reaction reaction() const override
+    {
+        Reaction r;
+        r.enabled = true;
+        r.color = Rgb{200, 255, 210};
+        r.radius = 0.07f;
+        r.duration = 0.25f;
+        r.blend = BlendMode::Add;
+        return r;
+    }
+
+private:
+    void step();
+    std::size_t index(int x, int y) const;
+    int neighbours(int x, int y) const;
+
+    static constexpr int kWidth = 32;
+    static constexpr int kHeight = 12;
+    static constexpr float kStepInterval = 0.42f;  ///< Slow enough to follow.
+
+    std::vector<std::uint8_t> cells_;
+    std::vector<std::uint8_t> next_;
+    std::vector<float> age_;      ///< Fades a cell in and out between steps.
+    float accumulator_ = 0.0f;
+    unsigned seed_ = 0x1234567u;
+    int generations_ = 0;
+};
+
+/// Classic bottom-up fire, with the soundbar catching the glow above it.
+class FireEffect final : public IEffect
+{
+public:
+    FireEffect();
+
+    const char* name() const override { return "fire"; }
+    void render(Canvas& canvas, float t, float dt) override;
+    Rgb accent() const override { return Rgb{255, 130, 40}; }
+
+    Reaction reaction() const override
+    {
+        Reaction r;
+        r.enabled = true;
+        r.color = Rgb{255, 220, 160};
+        r.radius = 0.14f;
+        r.duration = 0.4f;
+        r.softness = 1.6f;
+        r.blend = BlendMode::Add;
+        return r;
+    }
+
+private:
+    static constexpr int kWidth = 32;
+    static constexpr int kHeight = 12;
+
+    std::vector<float> heat_;
+    float accumulator_ = 0.0f;
+    unsigned seed_ = 0xBEEF01u;
+};
+
+/// Two or three blobs drifting and merging, lava-lamp fashion.
+class MetaballsEffect final : public IEffect
+{
+public:
+    const char* name() const override { return "metaballs"; }
+    void render(Canvas& canvas, float t, float dt) override;
+    int preferredTickHz() const override { return 40; }
+    Rgb accent() const override { return Rgb{180, 90, 240}; }
+
+    Reaction reaction() const override
+    {
+        Reaction r;
+        r.enabled = true;
+        r.color = Rgb{240, 210, 255};
+        r.radius = 0.16f;
+        r.duration = 0.5f;
+        r.softness = 2.4f;
+        r.blend = BlendMode::Screen;
+        return r;
+    }
 };
 
 }  // namespace occam

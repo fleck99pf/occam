@@ -3,18 +3,30 @@
 #include <cstring>
 
 namespace occam {
+namespace {
+
+template <typename T>
+std::function<std::unique_ptr<IEffect>()> make()
+{
+    return [] { return std::unique_ptr<IEffect>(std::make_unique<T>()); };
+}
+
+}  // namespace
 
 const std::vector<Profile>& profiles()
 {
-    // Off first: it is the "make it stop" option and should be easy to hit.
-    // The remaining five from the Phase 2 design land as they are written.
+    // Menu order, roughly calmest first: Off is the "make it stop" option and
+    // should be easy to hit, then the work-friendly ones, then the livelier
+    // artwork. Matches the profile list in CLAUDE.md, Phase 2 design.
     static const std::vector<Profile> list = {
-        {"off", "Off",
-         [] { return std::unique_ptr<IEffect>(std::make_unique<OffEffect>()); }},
-        {"focus", "Focus",
-         [] { return std::unique_ptr<IEffect>(std::make_unique<FocusEffect>()); }},
-        {"plasma", "Plasma",
-         [] { return std::unique_ptr<IEffect>(std::make_unique<PlasmaEffect>()); }},
+        {"off",       "Off",            make<OffEffect>()},
+        {"focus",     "Focus",          make<FocusEffect>()},
+        {"circuit",   "Circuit traces", make<CircuitEffect>()},
+        {"plasma",    "Plasma",         make<PlasmaEffect>()},
+        {"metaballs", "Metaballs",      make<MetaballsEffect>()},
+        {"life",      "Game of Life",   make<LifeEffect>()},
+        {"vaporwave", "Vaporwave",      make<VaporwaveEffect>()},
+        {"fire",      "Fire",           make<FireEffect>()},
     };
     return list;
 }

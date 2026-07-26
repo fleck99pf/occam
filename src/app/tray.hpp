@@ -55,6 +55,9 @@ private:
     /// One colour chip per profile, for the menu. Built once and kept alive
     /// for the app's lifetime, since a menu bitmap must outlive the popup.
     std::vector<void*> swatches_;
+
+    /// Small app mark shown beside the menu's title row.
+    void* titleIcon_ = nullptr;
     void* singleInstanceMutex_ = nullptr;
     bool iconAdded_ = false;
     bool traceInput_ = false;
