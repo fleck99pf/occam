@@ -126,7 +126,14 @@ Reactivity is keypress-driven. Mouse clicks and wheel events are acceptable trig
 
 **Later, not now:** low-res GIFs as an effect source are viable (decode offline to a frame array, ship as data) and should wait until the canvas and effect framework exist, at which point it is an addition rather than a design question.
 
-**Phase 3 — hotplug hardening.** Simulate KVM switching (physically or via `devcon`/Device Manager disable-enable) and confirm clean recovery for keyboard and mouse.
+**Phase 3 — hotplug hardening. DONE**, with one finding that shapes the architecture.
+
+- **OpenRGB cannot recover from a KVM switch, and this is not fixable from our side.** It opens device handles when it first detects hardware and never re-detects. After the keyboard leaves and returns, OpenRGB still lists the controller at the same index and the same location, accepts writes, and lights nothing. Verified with occam stopped entirely: painting the keyboard directly through the OpenRGB SDK did nothing.
+- A stale controller is **indistinguishable** from a healthy one through the SDK, so "detect and recover" is impossible. The only reliable remedy is restarting the OpenRGB service, which occam now does — triggered not by a failure (undetectable) but by one of its devices going absent → present on the USB bus.
+- **Never send `REQUEST_RESCAN_DEVICES` (packet 140).** It looks like the obvious fix and it *killed the OpenRGB service outright*, taking keyboard and mouse lighting down until the service was restarted by hand. The rescan API is deliberately absent from our client so it cannot be reached for again.
+- Restarting a service needs elevation, which is why Phase 4's Scheduled Task must use **"run with highest privileges"**. Unelevated, occam detects the shortfall at startup and says so rather than pretending to work.
+- Our own direct-HID devices need none of this: the soundbar re-enumerates correctly on its own, which is the argument for owning the I/O path where we can.
+- Reconnection backs off geometrically to 8s, cleared by `WM_DEVICECHANGE`, because `connect()` enumerates USB and retrying per tick is exactly the polling the efficiency guardrails forbid.
 
 **Phase 4 — packaging.** Scheduled Task install/uninstall (run-at-logon, restart-on-failure), config location under `%PROGRAMDATA%` or similar, and a documented path to remove Synapse entirely.
 
