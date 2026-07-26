@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "core/engine.hpp"
 #include "profiles.hpp"
@@ -44,11 +45,16 @@ private:
     void showMenu();
     void selectProfile(std::size_t index);
     void updateIcon();
+    void buildSwatches();
     void startEngineThread();
     void stopEngineThread();
 
     void* hwnd_ = nullptr;
     void* icon_ = nullptr;
+
+    /// One colour chip per profile, for the menu. Built once and kept alive
+    /// for the app's lifetime, since a menu bitmap must outlive the popup.
+    std::vector<void*> swatches_;
     void* singleInstanceMutex_ = nullptr;
     bool iconAdded_ = false;
 

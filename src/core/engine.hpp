@@ -27,6 +27,13 @@ struct DeviceSlot
     std::uint64_t writes = 0;
     std::uint64_t skipped = 0;
 
+    /// Consecutive successful presents of the current frame.
+    ///
+    /// A static effect renders once, so without this a single dropped write
+    /// would strand the device on the previous frame forever -- which is
+    /// exactly how "Off" managed to leave devices partly lit.
+    int settledWrites = 0;
+
     /// Deadline for this device's own fps cap, if it has one.
     std::chrono::steady_clock::time_point nextAllowedWrite{};
 };
@@ -69,7 +76,10 @@ public:
 
 private:
     void renderCanvas(float t, float dt);
-    void presentAll();
+
+    /// Push the current canvas to every device.
+    /// Returns true once every enabled device has settled on this frame.
+    bool presentAll();
     void sample(const IRgbDevice& device, std::vector<Rgb>& out) const;
 
     Config config_;
@@ -82,6 +92,10 @@ private:
     std::chrono::steady_clock::time_point started_{};
     std::chrono::steady_clock::time_point lastRender_{};
     bool renderedOnce_ = false;
+
+    /// Whether every device has confirmed the current frame. Cleared on every
+    /// effect change so a new profile is always driven home.
+    bool settled_ = false;
 };
 
 }  // namespace occam

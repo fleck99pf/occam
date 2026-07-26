@@ -78,7 +78,58 @@ void attachDevices(occam::Engine& engine, occam::openrgb::Client& client)
 
 }  // namespace
 
-int main()
+/// Drive an effect for `seconds`, then report what each device actually holds.
+///
+/// Exists because "Off left devices partly lit" was invisible from the engine's
+/// own success counts -- every write reported fine. Checking the last frame
+/// actually presented is what catches a device stranded on a stale one.
+int selfTest(occam::Engine& engine)
+{
+    const auto run = [&engine](const char* profileId, float seconds) {
+        engine.setEffect(occam::profiles()[occam::profileIndex(profileId)].create());
+        const auto start = std::chrono::steady_clock::now();
+        while (std::chrono::duration<float>(
+                   std::chrono::steady_clock::now() - start).count() < seconds)
+            engine.tick();
+    };
+
+    run("plasma", 2.0f);
+    std::printf("  plasma settled\n");
+
+    run("off", 2.0f);
+
+    bool clean = true;
+    for (std::size_t i = 0; i < engine.deviceCount(); ++i)
+    {
+        const auto& slot = engine.slot(i);
+        int lit = 0;
+        occam::Rgb brightest{};
+        for (const occam::Rgb& c : slot.lastPresented)
+        {
+            if (c.r != 0 || c.g != 0 || c.b != 0)
+            {
+                ++lit;
+                if (c.r + c.g + c.b > brightest.r + brightest.g + brightest.b)
+                    brightest = c;
+            }
+        }
+        std::printf("  %-26s %3d/%zu LEDs lit after Off%s\n",
+                    slot.device->name().c_str(), lit, slot.lastPresented.size(),
+                    lit == 0 ? "" : "   <-- STILL LIT");
+        if (lit != 0)
+        {
+            clean = false;
+            std::printf("      brightest residual: %02x %02x %02x\n",
+                        brightest.r, brightest.g, brightest.b);
+        }
+    }
+
+    std::printf("\n%s\n", clean ? "PASS: every device fully dark on Off"
+                                : "FAIL: a device kept colour after Off");
+    return clean ? 0 : 1;
+}
+
+int main(int argc, char** argv)
 {
     std::printf("%s %s\n\n", occam::kProjectName, occam::kVersion);
 
@@ -91,6 +142,13 @@ int main()
     {
         std::printf("\nNo devices available.\n");
         return 1;
+    }
+
+    if (argc > 1 && std::string(argv[1]) == "selftest")
+    {
+        const int result = selfTest(engine);
+        engine.shutdown();
+        return result;
     }
 
     occam::TrayApp app;

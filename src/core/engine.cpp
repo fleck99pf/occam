@@ -12,6 +12,14 @@ namespace {
 /// costs essentially nothing over a working day.
 constexpr int kIdleTickHz = 4;
 
+/// How many times a frame is written before a device counts as settled.
+///
+/// Two, not one. A static effect renders once, so a single write that is
+/// dropped, raced, or quietly ignored would leave that device on the previous
+/// frame indefinitely with nothing to correct it. The cost is one extra write
+/// per profile change, which is nothing.
+constexpr int kSettleWrites = 2;
+
 /// The canvas is deliberately coarser than the keyboard's 22x6. Effects are
 /// smooth fields, and a larger canvas would cost more to render for detail no
 /// device can show -- the soundbar averages it away and the mouse ignores
@@ -53,6 +61,9 @@ void Engine::setEffect(std::unique_ptr<IEffect> effect)
     started_ = std::chrono::steady_clock::now();
     lastRender_ = started_;
     renderedOnce_ = false;
+    settled_ = false;
+    for (DeviceSlot& slot : slots_)
+        slot.settledWrites = 0;
     timer_.setRate(config_.tickHz);
     timer_.reset();
 }
@@ -118,9 +129,10 @@ void Engine::renderCanvas(float t, float dt)
     ++stats_.renders;
 }
 
-void Engine::presentAll()
+bool Engine::presentAll()
 {
     const auto now = std::chrono::steady_clock::now();
+    bool allSettled = true;
 
     for (DeviceSlot& slot : slots_)
     {
@@ -132,15 +144,23 @@ void Engine::presentAll()
         if (!slot.device->available())
         {
             // Attempt a reconnect, but do not let a missing device stall the
-            // loop: one dead USB port must not affect the others.
+            // loop: one dead USB port must not affect the others. A device we
+            // cannot reach is not "settled", so a static profile keeps trying
+            // rather than leaving it on a stale frame.
             if (!slot.device->connect())
+            {
+                allSettled = false;
                 continue;
+            }
+            slot.settledWrites = 0;
+            slot.hasPresented = false;
         }
 
         // Per-device rate cap, for devices that cannot take the full tick rate.
         if (slot.config.maxFps > 0 && now < slot.nextAllowedWrite)
         {
             ++slot.skipped;
+            allSettled = false;  // it still owes this frame
             continue;
         }
 
@@ -153,27 +173,42 @@ void Engine::presentAll()
                 color = scale(color, factor);
         }
 
-        // Skip writes that would change nothing. This is what keeps a static
-        // profile genuinely free rather than merely cheap, and it also covers
-        // effects that happen to be momentarily still.
-        if (slot.hasPresented && slot.frame == slot.lastPresented)
+        // Skip writes that would change nothing -- but only once the device has
+        // been sent this frame kSettleWrites times. Repeating a static frame a
+        // couple of times costs two writes total, and buys immunity to a single
+        // dropped or ignored update leaving a device stale forever.
+        if (slot.hasPresented && slot.frame == slot.lastPresented
+            && slot.settledWrites >= kSettleWrites)
         {
             ++slot.skipped;
             ++stats_.skippedWrites;
             continue;
         }
 
+        if (slot.frame != slot.lastPresented)
+            slot.settledWrites = 0;
+
         if (slot.device->present(slot.frame))
         {
             slot.lastPresented = slot.frame;
             slot.hasPresented = true;
+            ++slot.settledWrites;
             ++slot.writes;
             ++stats_.writes;
             if (slot.config.maxFps > 0)
                 slot.nextAllowedWrite =
                     now + std::chrono::microseconds(1'000'000 / slot.config.maxFps);
         }
+        else
+        {
+            slot.settledWrites = 0;
+        }
+
+        if (slot.settledWrites < kSettleWrites)
+            allSettled = false;
     }
+
+    return allSettled;
 }
 
 void Engine::tick()
@@ -187,12 +222,15 @@ void Engine::tick()
     const bool animated = effect_ != nullptr && effect_->isAnimated();
     const bool needsRedraw = effect_ != nullptr && effect_->needsRedraw();
 
-    if (animated || needsRedraw || !renderedOnce_)
+    // A static effect still has to keep presenting until every device has
+    // confirmed the frame. Going idle the instant one render is done is what
+    // let a dropped write strand a device on the previous profile's colours.
+    if (animated || needsRedraw || !renderedOnce_ || !settled_)
     {
         renderCanvas(t, dt);
         lastRender_ = now;
         renderedOnce_ = true;
-        presentAll();
+        settled_ = presentAll();
 
         // An effect that says it needs less than the configured rate gets it.
         // This saves the render outright, where frame comparison only saves

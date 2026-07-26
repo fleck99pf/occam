@@ -16,11 +16,14 @@ constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT kMenuBase = 1000;
 constexpr UINT kMenuExit = 900;
 
-/// Build the aperture-ring icon at runtime, tinted by the active profile.
+/// Build the tray icon: the RGB aperture ring, with the active profile's colour
+/// as a swatch at its centre.
 ///
-/// Generated rather than loaded so the colour can follow the profile: a glance
-/// at the tray then says which one is live without opening the menu. Same
-/// geometry as tools/make_icon.py -- a ring with a gap at the lower left.
+/// The ring stays the same in every profile, because it is the application's
+/// identity and recolouring it would make the app look like a different one
+/// each time you switched. The profile is carried by the centre swatch instead,
+/// and the same swatch appears beside each name in the menu so the association
+/// is learnable rather than something you have to remember.
 HICON buildIcon(Rgb accent, int size)
 {
     const int super = 4;  // supersample factor, for smooth edges
@@ -31,8 +34,15 @@ HICON buildIcon(Rgb accent, int size)
     const double gapCentre = 215.0 * 3.14159265358979 / 180.0;
     const double gapHalf = 34.0 * 3.14159265358979 / 180.0;
 
-    std::vector<double> coverage(static_cast<std::size_t>(size) * size, 0.0);
-    std::vector<double> glowSum(static_cast<std::size_t>(size) * size, 0.0);
+    // The swatch is generously sized: at 16px a small dot reads as noise, so it
+    // takes the whole aperture rather than floating inside it.
+    const double swatch = inner * 0.86;
+
+    const std::size_t pixelCount = static_cast<std::size_t>(size) * size;
+    std::vector<double> coverage(pixelCount, 0.0);
+    std::vector<double> sumR(pixelCount, 0.0);
+    std::vector<double> sumG(pixelCount, 0.0);
+    std::vector<double> sumB(pixelCount, 0.0);
 
     for (int sy = 0; sy < hi; ++sy)
     {
@@ -41,24 +51,53 @@ HICON buildIcon(Rgb accent, int size)
         {
             const double dx = sx - centre;
             const double radius = std::sqrt(dx * dx + dy * dy);
-            if (radius < inner || radius > outer)
-                continue;
-
-            double angle = std::atan2(dy, dx);
-            if (angle < 0.0)
-                angle += 2.0 * 3.14159265358979;
-            double delta = std::fabs(std::fmod(angle - gapCentre + 3.0 * 3.14159265358979,
-                                               2.0 * 3.14159265358979)
-                                     - 3.14159265358979);
-            if (delta < gapHalf)
-                continue;
-
-            const double mid = (inner + outer) * 0.5;
-            const double edge = 1.0 - std::fabs(radius - mid) / ((outer - inner) * 0.5);
             const std::size_t index =
                 static_cast<std::size_t>(sy / super) * size + (sx / super);
+
+            double r = 0.0;
+            double g = 0.0;
+            double b = 0.0;
+
+            if (radius <= swatch)
+            {
+                r = accent.r / 255.0;
+                g = accent.g / 255.0;
+                b = accent.b / 255.0;
+            }
+            else if (radius >= inner && radius <= outer)
+            {
+                double angle = std::atan2(dy, dx);
+                if (angle < 0.0)
+                    angle += 2.0 * 3.14159265358979;
+                const double delta = std::fabs(
+                    std::fmod(angle - gapCentre + 3.0 * 3.14159265358979,
+                              2.0 * 3.14159265358979)
+                    - 3.14159265358979);
+                if (delta < gapHalf)
+                    continue;
+
+                const double mid = (inner + outer) * 0.5;
+                const double edge =
+                    1.0 - std::fabs(radius - mid) / ((outer - inner) * 0.5);
+                const double glow = 0.55 + 0.45 * (edge > 0.0 ? edge : 0.0);
+
+                // Hue sweeps around the ring, matching the static app icon.
+                const double hue =
+                    std::fmod(angle / (2.0 * 3.14159265358979) + 0.55, 1.0);
+                const Rgb ring = fromHsv(static_cast<float>(hue), 0.85f, 1.0f);
+                r = ring.r / 255.0 * glow;
+                g = ring.g / 255.0 * glow;
+                b = ring.b / 255.0 * glow;
+            }
+            else
+            {
+                continue;
+            }
+
             coverage[index] += 1.0;
-            glowSum[index] += 0.55 + 0.45 * (edge > 0.0 ? edge : 0.0);
+            sumR[index] += r;
+            sumG[index] += g;
+            sumB[index] += b;
         }
     }
 
@@ -92,18 +131,20 @@ HICON buildIcon(Rgb accent, int size)
             continue;
         }
         const double alpha = coverage[i] / samples;
-        const double glow = glowSum[i] / coverage[i];
 
         // Premultiply: layered tray rendering expects it, and skipping it makes
-        // antialiased edges fringe against dark taskbars.
-        const auto channel = [&](std::uint8_t c) {
-            const double v = c / 255.0 * glow * alpha;
-            return static_cast<std::uint32_t>(v * 255.0 + 0.5);
+        // antialiased edges fringe against dark taskbars. Colour is averaged
+        // over covered subsamples only, so edges keep their hue rather than
+        // being dragged toward black.
+        const auto channel = [&](double sum) {
+            const double v = sum / coverage[i] * alpha;
+            return static_cast<std::uint32_t>(
+                (v > 1.0 ? 1.0 : v) * 255.0 + 0.5);
         };
         pixels[i] = (static_cast<std::uint32_t>(alpha * 255.0 + 0.5) << 24)
-                  | (channel(accent.r) << 16)
-                  | (channel(accent.g) << 8)
-                  | channel(accent.b);
+                  | (channel(sumR[i]) << 16)
+                  | (channel(sumG[i]) << 8)
+                  | channel(sumB[i]);
     }
 
     HBITMAP mask = CreateBitmap(size, size, 1, 1, nullptr);
@@ -117,6 +158,66 @@ HICON buildIcon(Rgb accent, int size)
     DeleteObject(color);
     DeleteObject(mask);
     return icon;
+}
+
+/// A small rounded colour chip for a menu item, matching the tray icon's centre
+/// swatch so the two are recognisably the same thing.
+HBITMAP buildSwatch(Rgb color, int size)
+{
+    BITMAPV5HEADER header{};
+    header.bV5Size = sizeof(header);
+    header.bV5Width = size;
+    header.bV5Height = -size;  // top-down
+    header.bV5Planes = 1;
+    header.bV5BitCount = 32;
+    header.bV5Compression = BI_BITFIELDS;
+    header.bV5RedMask = 0x00FF0000;
+    header.bV5GreenMask = 0x0000FF00;
+    header.bV5BlueMask = 0x000000FF;
+    header.bV5AlphaMask = 0xFF000000;
+
+    void* bits = nullptr;
+    HDC screen = GetDC(nullptr);
+    HBITMAP bitmap = CreateDIBSection(screen, reinterpret_cast<BITMAPINFO*>(&header),
+                                      DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, screen);
+    if (bitmap == nullptr || bits == nullptr)
+        return nullptr;
+
+    const int super = 4;
+    const double centre = (size - 1) / 2.0;
+    const double radius = size * 0.40;
+    auto* pixels = static_cast<std::uint32_t*>(bits);
+
+    for (int y = 0; y < size; ++y)
+    {
+        for (int x = 0; x < size; ++x)
+        {
+            int hits = 0;
+            for (int sy = 0; sy < super; ++sy)
+            {
+                for (int sx = 0; sx < super; ++sx)
+                {
+                    const double px = x + (sx + 0.5) / super - 0.5;
+                    const double py = y + (sy + 0.5) / super - 0.5;
+                    const double dx = px - centre;
+                    const double dy = py - centre;
+                    if (std::sqrt(dx * dx + dy * dy) <= radius)
+                        ++hits;
+                }
+            }
+            const double alpha = static_cast<double>(hits) / (super * super);
+            const auto channel = [&](std::uint8_t c) {
+                return static_cast<std::uint32_t>(c / 255.0 * alpha * 255.0 + 0.5);
+            };
+            pixels[static_cast<std::size_t>(y) * size + x] =
+                (static_cast<std::uint32_t>(alpha * 255.0 + 0.5) << 24)
+                | (channel(color.r) << 16)
+                | (channel(color.g) << 8)
+                | channel(color.b);
+        }
+    }
+    return bitmap;
 }
 
 NOTIFYICONDATAW makeNotifyData(HWND hwnd)
@@ -143,6 +244,9 @@ TrayApp::~TrayApp()
     }
     if (icon_ != nullptr)
         DestroyIcon(static_cast<HICON>(icon_));
+    for (void* swatch : swatches_)
+        if (swatch != nullptr)
+            DeleteObject(static_cast<HBITMAP>(swatch));
     if (hwnd_ != nullptr)
         DestroyWindow(static_cast<HWND>(hwnd_));
     if (singleInstanceMutex_ != nullptr)
@@ -181,6 +285,7 @@ bool TrayApp::initialise(Engine& engine, const std::string& startProfile)
     pendingProfile_.store(activeProfile_);
     engine_->setEffect(profiles()[activeProfile_].create());
 
+    buildSwatches();
     updateIcon();
 
     NOTIFYICONDATAW data = makeNotifyData(static_cast<HWND>(hwnd_));
@@ -192,6 +297,13 @@ bool TrayApp::initialise(Engine& engine, const std::string& startProfile)
 
     startEngineThread();
     return true;
+}
+
+void TrayApp::buildSwatches()
+{
+    const int size = GetSystemMetrics(SM_CXMENUCHECK);
+    for (const Profile& profile : profiles())
+        swatches_.push_back(buildSwatch(profile.create()->accent(), size));
 }
 
 void TrayApp::updateIcon()
@@ -265,6 +377,17 @@ void TrayApp::showMenu()
         std::wstring label(list[i].label, list[i].label + std::strlen(list[i].label));
         AppendMenuW(menu, MF_STRING | (i == activeProfile_ ? MF_CHECKED : 0),
                     kMenuBase + i, label.c_str());
+
+        // The colour chip beside each name is the same swatch shown at the
+        // centre of the tray icon, so the mapping can be learned by using it.
+        if (i < swatches_.size() && swatches_[i] != nullptr)
+        {
+            MENUITEMINFOW info{};
+            info.cbSize = sizeof(info);
+            info.fMask = MIIM_BITMAP;
+            info.hbmpItem = static_cast<HBITMAP>(swatches_[i]);
+            SetMenuItemInfoW(menu, kMenuBase + static_cast<UINT>(i), FALSE, &info);
+        }
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuExit, L"Exit");
