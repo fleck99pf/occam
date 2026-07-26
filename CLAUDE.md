@@ -25,7 +25,7 @@ The Leviathan is not on the KVM, but **it is not always connected either**: obse
 1. **Leviathan probe harness** — automate capturing and decoding the Leviathan V2 Pro's RGB USB protocol. Just enough to drive it ourselves; no upstream contribution planned.
 2. **Controller application** — our own C++ app owns a single animation tick loop and pushes frames to all three devices through a unified device abstraction (OpenRGB-backed for keyboard/mouse, direct HID for the Leviathan). We do not run OpenRGB's Effects Plugin live alongside our engine — one process owns animation state, full stop (see "Animation engine" under Architecture for why). Pattern math (breathing curve, rainbow phase, ripple falloff, etc.) can be ported from the open-source OpenRGB Effects Plugin as reference rather than derived from scratch, but the tick loop, state, and per-device dispatch are ours.
    - Effect categories are at minimum **ambient** (always-running background animation) and **reactive** (responds to input — keypresses, clicks, etc.). Each device has a configurable set of categories it participates in — this is a per-device setting in the config, not a hardcoded assumption. Default participation is in the hardware inventory table above; it should be user-editable without a rebuild.
-   - Stretch: game/app takeover — let a foreground app or a game hook request temporary exclusive control of lighting, then hand back cleanly to the ambient animation when it's done.
+   - ~~Stretch: game/app takeover~~ — **cancelled 2026-07-25.** Out of scope.
 3. **Robust hotplug handling** — keyboard/mouse arrival and removal (KVM switching) must never crash, leak handles, or require a restart. Leviathan disconnect (e.g. PC reboot / device power loss) same treatment.
 4. **Efficiency** — this runs 24/7 in the background. Target: effectively idle CPU (event-driven, no busy-polling animation frames faster than the eye needs, ~30-60fps cap on active animations, near-zero when static), small resident memory footprint. Avoid polling loops where an OS notification (WM_DEVICECHANGE / OpenRGB hotplug callback) will do.
 5. **Production packaging** — installable, runs at logon via a Scheduled Task, with clean uninstall. This is meant to fully replace Synapse, so no lingering dependency on Razer software once done.
@@ -62,7 +62,7 @@ The Leviathan is not on the KVM, but **it is not always connected either**: obse
 - Task Scheduler config should enable "restart on failure" (a few retries with backoff) as a lightweight substitute for the crash-recovery a service would give for free.
 - OpenRGB itself: run as a dependency (its own SDK server), not something we reimplement. Confirm whether OpenRGB can itself run headless/as-a-service at boot — check before assuming we need to babysit its process lifecycle too.
 - Config/animation profiles as data (JSON or TOML), not recompiled code — should be editable without a rebuild.
-- Later: a lightweight IPC surface (named pipe or local socket) for the game-takeover stretch goal, so an external process can push a "give me the lights for N seconds / until I release" request.
+- No IPC surface. The game-takeover goal it existed for is cancelled.
 
 **Hotplug:**
 - Windows: listen for `WM_DEVICECHANGE` (device arrival/removal) rather than polling `hidapi` enumeration on a timer.
@@ -105,7 +105,7 @@ The consequence for effects: anything spatially crisp or cellular must give the 
 
 The mouse gets no spatial pretence and no multi-pixel effects — its LEDs are physically scattered. Overall tint plus optional starlight/sparkle, and essentially no reactivity.
 
-**Layers and blending.** Ambient renders the base layer; reactive composites on top. Every layer has a blend mode, with `Overwrite` as one of them rather than the only behaviour. This is also the machinery the Phase 5 game-takeover needs, so it is built now while it is cheap.
+**Layers and blending.** Ambient renders the base layer; reactive composites on top. Every layer has a blend mode, with `Overwrite` as one of them rather than the only behaviour. (This was originally also justified as groundwork for the Phase 5 takeover; that is cancelled, but the layer stack earns its place on reactive compositing alone.)
 
 **Effects are code, profiles are data.** A profile is a config entry naming an effect plus a palette and parameters, so colours and speeds retune without a rebuild (per "Config/animation profiles as data"). Effect *logic* — Game of Life rules, fire propagation — stays in C++ where it belongs. One effect can back several profiles via palette swaps.
 
@@ -141,7 +141,7 @@ Reactivity is keypress-driven. Mouse clicks and wheel events are acceptable trig
 
 > **Historical note — Synapse was safe to uninstall.** The gate on this was Phase 1: Synapse was the only thing that could drive the Leviathan, and the probe decoded the protocol by observing it. That is done and the decode is confirmed by driving the device ourselves, so Synapse is no longer the sole source of ground truth. Keep `docs/razer-protocol.md` as the record — it is what replaces Synapse's knowledge. Uninstalling is in fact now *required* for Phase 2 on the Leviathan, since Synapse overwrites the device every 5 seconds and cannot be made idle.
 
-**Phase 5 (stretch) — game takeover.** IPC surface + a demo integration.
+**Phase 5 — cancelled.** Game takeover (IPC surface, foreground-app hooks) is explicitly out of scope; do not build toward it. The layer stack with blend modes stays, because it is what makes reactive compositing work and it is already paid for — but no IPC surface, and no design compromises made in anticipation of one.
 
 ## Efficiency guardrails
 

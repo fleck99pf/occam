@@ -8,6 +8,7 @@
     device.hpp
     effect.cpp
     effect.hpp
+    effect_pong.cpp
     effects_extra.cpp
     engine.cpp
     engine.hpp

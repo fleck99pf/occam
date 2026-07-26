@@ -104,7 +104,7 @@ public:
     const char* name() const override { return "off"; }
     void render(Canvas& canvas, float t, float dt) override;
     bool isAnimated() const override { return false; }
-    Rgb accent() const override { return Rgb{70, 70, 76}; }
+    Rgb accent() const override { return Rgb{68, 68, 74}; }
 };
 
 /// Near-static: one dim colour with a very slow, shallow breath.
@@ -120,7 +120,7 @@ public:
 
     /// A 30-second cycle needs nowhere near 60fps.
     int preferredTickHz() const override { return 10; }
-    Rgb accent() const override { return Rgb{90, 130, 200}; }
+    Rgb accent() const override { return Rgb{110, 120, 195}; }
 
     /// The key you pressed, gone in a third of a second. No ripple and no
     /// travelling wave -- but it does have to be *visible*.
@@ -156,7 +156,7 @@ class PlasmaEffect final : public IEffect
 public:
     const char* name() const override { return "plasma"; }
     void render(Canvas& canvas, float t, float dt) override;
-    Rgb accent() const override { return Rgb{60, 190, 220}; }
+    Rgb accent() const override { return Rgb{40, 170, 240}; }
 
     Reaction reaction() const override
     {
@@ -192,7 +192,7 @@ class VaporwaveEffect final : public IEffect
 public:
     const char* name() const override { return "vaporwave"; }
     void render(Canvas& canvas, float t, float dt) override;
-    Rgb accent() const override { return Rgb{240, 90, 200}; }
+    Rgb accent() const override { return Rgb{250, 65, 175}; }
 
     Reaction reaction() const override
     {
@@ -222,7 +222,7 @@ public:
     const char* name() const override { return "circuit"; }
     void render(Canvas& canvas, float t, float dt) override;
     int preferredTickHz() const override { return 30; }
-    Rgb accent() const override { return Rgb{40, 200, 190}; }
+    Rgb accent() const override { return Rgb{0, 200, 140}; }
 
     Reaction reaction() const override
     {
@@ -266,7 +266,7 @@ public:
     void render(Canvas& canvas, float t, float dt) override;
     void onInput(const InputEvent& event) override;
     int preferredTickHz() const override { return 30; }
-    Rgb accent() const override { return Rgb{120, 220, 120}; }
+    Rgb accent() const override { return Rgb{125, 220, 80}; }
 
     Reaction reaction() const override
     {
@@ -304,7 +304,7 @@ public:
 
     const char* name() const override { return "fire"; }
     void render(Canvas& canvas, float t, float dt) override;
-    Rgb accent() const override { return Rgb{255, 130, 40}; }
+    Rgb accent() const override { return Rgb{255, 120, 25}; }
 
     Reaction reaction() const override
     {
@@ -334,6 +334,57 @@ private:
     unsigned seed_ = 0xBEEF01u;
 };
 
+/// The classic game, played slowly by two indifferent opponents.
+///
+/// Deliberately unhurried: a rally lasts several seconds, so it reads as
+/// something happening in the corner of your eye rather than a game demanding
+/// to be watched. Everything is drawn with subpixel coverage, because at 32x12
+/// a hard-edged ball jumping a whole cell at a time looks broken rather than
+/// retro -- antialiasing is what buys smooth motion at this resolution.
+class PongEffect final : public IEffect
+{
+public:
+    PongEffect();
+
+    const char* name() const override { return "pong"; }
+    void render(Canvas& canvas, float t, float dt) override;
+    int preferredTickHz() const override { return 40; }
+    Rgb accent() const override { return Rgb{235, 240, 230}; }
+
+    Reaction reaction() const override
+    {
+        Reaction r;
+        r.enabled = true;
+        r.color = Rgb{200, 230, 255};
+        r.radius = 0.09f;
+        r.duration = 0.3f;
+        r.softness = 2.0f;
+        r.blend = BlendMode::Add;
+        return r;
+    }
+
+private:
+    void serve(bool towardRight);
+    void step(float dt, float width, float height);
+
+    float ballX_ = 0.5f;
+    float ballY_ = 0.5f;
+    float velX_ = 0.0f;
+    float velY_ = 0.0f;
+
+    float leftPaddle_ = 0.5f;
+    float rightPaddle_ = 0.5f;
+
+    /// Aim error per rally, so the opponents miss occasionally instead of
+    /// rallying forever. A game that never scores has no events in it.
+    float leftError_ = 0.0f;
+    float rightError_ = 0.0f;
+
+    float flashLeft_ = 0.0f;
+    float flashRight_ = 0.0f;
+    unsigned seed_ = 0x504F4E47u;
+};
+
 /// Two or three blobs drifting and merging, lava-lamp fashion.
 class MetaballsEffect final : public IEffect
 {
@@ -341,7 +392,7 @@ public:
     const char* name() const override { return "metaballs"; }
     void render(Canvas& canvas, float t, float dt) override;
     int preferredTickHz() const override { return 40; }
-    Rgb accent() const override { return Rgb{180, 90, 240}; }
+    Rgb accent() const override { return Rgb{165, 75, 245}; }
 
     Reaction reaction() const override
     {

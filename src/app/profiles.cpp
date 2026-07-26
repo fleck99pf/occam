@@ -27,6 +27,7 @@ const std::vector<Profile>& profiles()
         {"life",      "Game of Life",   make<LifeEffect>()},
         {"vaporwave", "Vaporwave",      make<VaporwaveEffect>()},
         {"fire",      "Fire",           make<FireEffect>()},
+        {"pong",      "Pong",           make<PongEffect>()},
     };
     return list;
 }
