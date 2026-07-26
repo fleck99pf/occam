@@ -1,5 +1,6 @@
 #include "core/openrgb_device.hpp"
 
+#include <cstdio>
 #include <utility>
 
 #include "core/key_names.hpp"
@@ -148,19 +149,16 @@ bool OpenRgbDevice::connect()
     if (!client_->isConnected() && !client_->reconnect())
         return false;
 
-    // Re-resolve by identity every time, rather than trusting the index we were
-    // constructed with. OpenRGB re-enumerates whenever hardware comes or goes
-    // and its controller indices are positional, so after a KVM switch a cached
-    // index quietly addresses a different device -- or none. That is exactly
-    // how the keyboard failed to come back while the mouse appeared fine: its
-    // index happened to survive and the keyboard's did not.
+    // Re-resolve by identity rather than trusting the index we were constructed
+    // with: OpenRGB's controller indices are positional and shift when it
+    // re-enumerates.
     if (!client_->refresh())
         return false;
 
     const openrgb::Controller* found =
         client_->find(deviceName_, deviceLocation_);
     if (found == nullptr)
-        return false;   // genuinely gone; try again later
+        return false;   // not listed right now; the engine retries later
 
     const bool layoutChanged = found->ledCount != controller_.ledCount;
     controller_ = *found;
@@ -178,6 +176,25 @@ bool OpenRgbDevice::connect()
     client_->setCustomMode(controller_.index);
     available_ = true;
     return true;
+}
+
+bool OpenRgbDevice::revalidate()
+{
+    // A stale OpenRGB device is the dangerous case: writes to a controller the
+    // server can no longer reach are accepted without error, so it reports
+    // healthy while lighting nothing, and re-resolving the index cannot tell
+    // the difference -- the entry is still listed, at the same index, with the
+    // same location.
+    //
+    // Re-resolving is all we can safely do. Asking the server to re-detect
+    // hardware would be the obvious next move and MUST NOT be attempted with
+    // REQUEST_RESCAN_DEVICES (packet 140): sending it to the installed build
+    // killed the OpenRGB service outright, taking keyboard and mouse lighting
+    // with it until the service was restarted by hand. If a rescan turns out to
+    // be genuinely necessary, drive it out of band -- restarting the service --
+    // rather than from inside the render loop.
+    available_ = false;
+    return connect();
 }
 
 void OpenRgbDevice::disconnect()

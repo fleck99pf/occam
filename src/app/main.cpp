@@ -31,17 +31,19 @@ void attachDevices(occam::Engine& engine, occam::openrgb::Client& client)
                 soundbarPresent ? "connected" : "absent, will reconnect");
     engine.addDevice(std::move(soundbar));
 
-    std::vector<occam::openrgb::Controller> controllers;
+    // refresh() fills the client's own cache, which is what devices later
+    // re-resolve against. Listing into a local vector left that cache empty, so
+    // the very first connect() reported every device missing.
     if (!client.connect("127.0.0.1", occam::openrgb::kDefaultPort)
-        || !client.listControllers(controllers))
+        || !client.refresh())
     {
         std::printf("  OpenRGB: %s\n", client.lastError().c_str());
         return;
     }
     std::printf("  OpenRGB protocol %u, %zu controller(s)\n",
-                client.protocolVersion(), controllers.size());
+                client.protocolVersion(), client.controllers().size());
 
-    for (auto& controller : controllers)
+    for (const auto& controller : client.controllers())
     {
         std::string id;
         occam::Sampling sampling = occam::Sampling::Point;

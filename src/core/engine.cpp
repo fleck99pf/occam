@@ -382,8 +382,13 @@ void Engine::tick()
         for (DeviceSlot& slot : slots_)
         {
             if (slot.device != nullptr && slot.config.enabled)
-                slot.device->connect();
-            slot.nextReconnect = now;
+                slot.device->revalidate();
+
+            // Give the settle delay rather than retrying instantly. A device
+            // that just appeared is often not ready to be opened yet, and an
+            // OpenRGB rescan needs time to finish -- reading its list
+            // mid-detection reports the device missing.
+            slot.nextReconnect = now + std::chrono::milliseconds(1200);
             slot.reconnectFailures = 0;
             slot.settledWrites = 0;
             slot.hasPresented = false;

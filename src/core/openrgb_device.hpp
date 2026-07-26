@@ -40,6 +40,7 @@ public:
 
     bool available() const override { return available_; }
     bool connect() override;
+    bool revalidate() override;
     void disconnect() override;
     bool present(std::span<const Rgb> colors) override;
 

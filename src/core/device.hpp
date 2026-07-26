@@ -127,6 +127,15 @@ public:
     /// Drop any handles. Safe to call when already disconnected.
     virtual void disconnect() = 0;
 
+    /// Re-check that this device is still real and still addressable.
+    ///
+    /// Called after a hotplug notification, including on devices that currently
+    /// claim to be available. Some backends cannot detect their own staleness:
+    /// a write through OpenRGB to a controller the server can no longer reach
+    /// is accepted without error, so the device looks healthy while lighting
+    /// nothing. Defaults to reconnecting only if already known to be down.
+    virtual bool revalidate() { return available() ? true : connect(); }
+
     /// Push one frame. `colors` has exactly ledCount() entries.
     ///
     /// Returns false if the write failed, which marks the device unavailable;
