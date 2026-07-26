@@ -1,4 +1,5 @@
-#include <chrono>
+#include <windows.h>
+
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -8,10 +9,8 @@
 #include "core/openrgb_client.hpp"
 #include "core/openrgb_device.hpp"
 #include "occam/version.hpp"
-
-// Phase 2 work in progress. The tray app and the full profile set replace this;
-// for now it wires the engine to real hardware so pacing and the idle path can
-// be measured.
+#include "profiles.hpp"
+#include "tray.hpp"
 
 namespace {
 
@@ -71,36 +70,10 @@ void attachDevices(occam::Engine& engine, occam::openrgb::Client& client)
             continue;
         }
         device->connect();
-        std::printf("  %-26s %3zu LEDs  OpenRGB  %zux%zu\n",
-                    device->name().c_str(), device->ledCount(),
-                    device->width(), device->height());
+        std::printf("  %-26s %3zu LEDs  OpenRGB\n", device->name().c_str(),
+                    device->ledCount());
         engine.addDevice(std::move(device));
     }
-}
-
-void runFor(occam::Engine& engine, const char* label, float seconds)
-{
-    const auto before = engine.stats();
-    const auto start = std::chrono::steady_clock::now();
-
-    while (std::chrono::duration<float>(std::chrono::steady_clock::now() - start)
-               .count() < seconds)
-        engine.tick();
-
-    const auto after = engine.stats();
-    const float elapsed =
-        std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
-
-    const auto ticks = after.ticks - before.ticks;
-    const auto renders = after.renders - before.renders;
-    const auto writes = after.writes - before.writes;
-    const auto skipped = after.skippedWrites - before.skippedWrites;
-    const auto idle = after.idleTicks - before.idleTicks;
-
-    std::printf("  %-8s %5llu ticks (%.1f/s)  %5llu renders  %5llu writes  "
-                "%5llu skipped  %5llu idle\n",
-                label, ticks, static_cast<double>(ticks) / elapsed, renders,
-                writes, skipped, idle);
 }
 
 }  // namespace
@@ -120,19 +93,17 @@ int main()
         return 1;
     }
 
-    std::printf("\ntick rate %d Hz, high-resolution timer: %s\n\n",
-                config.tickHz, engine.timer().isHighResolution() ? "yes" : "NO");
+    occam::TrayApp app;
+    if (!app.initialise(engine, "focus"))
+    {
+        std::printf("\nAnother instance is already running.\n");
+        return 1;
+    }
 
-    engine.setEffect(std::make_unique<occam::PlasmaEffect>());
-    runFor(engine, "plasma", 8.0f);
-
-    engine.setEffect(std::make_unique<occam::OffEffect>());
-    runFor(engine, "off", 8.0f);
-
-    engine.setEffect(std::make_unique<occam::PlasmaEffect>());
-    runFor(engine, "plasma", 5.0f);
+    std::printf("\nrunning in the tray -- right-click the icon to switch profile\n");
+    const int code = app.run();
 
     engine.shutdown();
-    std::printf("\ndone\n");
-    return 0;
+    std::printf("exited\n");
+    return code;
 }

@@ -47,6 +47,15 @@ public:
     /// Whether a recent input means the effect must redraw even though
     /// isAnimated() is false -- a Focus keypress fading out, for instance.
     virtual bool needsRedraw() const { return false; }
+
+    /// Tick rate this effect actually needs, or 0 to use the configured rate.
+    ///
+    /// A 30-second breath does not need 60fps. Declaring a lower rate saves the
+    /// render cost outright, where frame-comparison only saves the write.
+    virtual int preferredTickHz() const { return 0; }
+
+    /// Accent colour for the tray icon, so the icon says which profile is live.
+    virtual Rgb accent() const { return Rgb{120, 120, 130}; }
 };
 
 /// Every LED black. Not a hand-back to the device's own effect, which would
@@ -57,6 +66,29 @@ public:
     const char* name() const override { return "off"; }
     void render(Canvas& canvas, float t, float dt) override;
     bool isAnimated() const override { return false; }
+    Rgb accent() const override { return Rgb{70, 70, 76}; }
+};
+
+/// Near-static: one dim colour with a very slow, shallow breath.
+///
+/// Deliberately boring. This is the profile for when the lights should be
+/// present but never catch the eye, so the breath is a few percent over half a
+/// minute rather than anything you would notice moving.
+class FocusEffect final : public IEffect
+{
+public:
+    const char* name() const override { return "focus"; }
+    void render(Canvas& canvas, float t, float dt) override;
+
+    /// A 30-second cycle needs nowhere near 60fps.
+    int preferredTickHz() const override { return 10; }
+    Rgb accent() const override { return Rgb{90, 130, 200}; }
+
+private:
+    float period_ = 30.0f;
+    float depth_ = 0.06f;
+    float baseValue_ = 0.32f;
+    float hue_ = 0.58f;
 };
 
 /// Demoscene sine field. Smooth, resolution-independent and cheap, which is
@@ -66,6 +98,7 @@ class PlasmaEffect final : public IEffect
 public:
     const char* name() const override { return "plasma"; }
     void render(Canvas& canvas, float t, float dt) override;
+    Rgb accent() const override { return Rgb{60, 190, 220}; }
 
 private:
     float speed_ = 0.15f;

@@ -1,0 +1,64 @@
+#pragma once
+
+#include <atomic>
+#include <memory>
+#include <string>
+#include <thread>
+
+#include "core/engine.hpp"
+#include "profiles.hpp"
+
+namespace occam {
+
+/// The tray-resident application.
+///
+/// A hidden window with a message pump on the main thread, and the engine on
+/// its own thread. The split is not optional: WM_TIMER's ~15ms resolution
+/// cannot hold 60fps, so the animation cannot live on the message loop.
+///
+/// The same window is what Phase 3 hangs WM_DEVICECHANGE off and what Raw Input
+/// will use for WM_INPUT, which is why a tray icon and hotplug end up being the
+/// same piece of infrastructure (CLAUDE.md, Phase 2 design).
+class TrayApp
+{
+public:
+    TrayApp();
+    ~TrayApp();
+
+    TrayApp(const TrayApp&) = delete;
+    TrayApp& operator=(const TrayApp&) = delete;
+
+    /// Create the window and tray icon. False if another instance is running.
+    bool initialise(Engine& engine, const std::string& startProfile);
+
+    /// Pump messages until the user exits. Returns the process exit code.
+    int run();
+
+private:
+    static long long __stdcall windowProc(void* hwnd, unsigned msg,
+                                          unsigned long long wparam,
+                                          long long lparam);
+    long long handleMessage(unsigned msg, unsigned long long wparam,
+                            long long lparam);
+
+    void showMenu();
+    void selectProfile(std::size_t index);
+    void updateIcon();
+    void startEngineThread();
+    void stopEngineThread();
+
+    void* hwnd_ = nullptr;
+    void* icon_ = nullptr;
+    void* singleInstanceMutex_ = nullptr;
+    bool iconAdded_ = false;
+
+    Engine* engine_ = nullptr;
+    std::thread engineThread_;
+    std::atomic<bool> running_{false};
+
+    /// Set by the UI thread, consumed by the engine thread.
+    std::atomic<std::size_t> pendingProfile_{0};
+    std::size_t activeProfile_ = 0;
+};
+
+}  // namespace occam

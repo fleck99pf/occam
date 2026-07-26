@@ -8,8 +8,14 @@ configure_file(occam.rc "${CMAKE_CURRENT_BINARY_DIR}/occam.rc" COPYONLY)
 
 add_executable(occam
     main.cpp
+    profiles.cpp
+    profiles.hpp
+    tray.cpp
+    tray.hpp
     "${CMAKE_CURRENT_BINARY_DIR}/occam.rc"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/occam/version.hpp")
+
+target_link_libraries(occam PRIVATE shell32 user32 gdi32)
 
 target_include_directories(occam PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(occam PRIVATE occam_core)

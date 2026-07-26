@@ -193,7 +193,13 @@ void Engine::tick()
         lastRender_ = now;
         renderedOnce_ = true;
         presentAll();
-        timer_.setRate(config_.tickHz);
+
+        // An effect that says it needs less than the configured rate gets it.
+        // This saves the render outright, where frame comparison only saves
+        // the write -- a 30-second breath has no use for 60fps.
+        const int preferred = effect_ != nullptr ? effect_->preferredTickHz() : 0;
+        timer_.setRate(preferred > 0 ? std::min(preferred, config_.tickHz)
+                                     : config_.tickHz);
     }
     else
     {
