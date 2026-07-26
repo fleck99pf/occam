@@ -28,22 +28,11 @@ struct DeviceConfig
     float brightness = 1.0f;
 };
 
-enum class AmbientEffect
-{
-    Rainbow,    ///< Hue sweep, shared phase across devices.
-    Breathing,  ///< Single hue, brightness sine.
-};
-
 struct Config
 {
     /// Engine tick rate. Capped rather than free-running (CLAUDE.md,
     /// Efficiency guardrails).
     int tickHz = 60;
-
-    AmbientEffect ambient = AmbientEffect::Rainbow;
-
-    /// Seconds for one full cycle of the ambient effect.
-    float ambientPeriod = 12.0f;
 
     /// Global multiplier applied on top of each device's own brightness.
     float brightness = 1.0f;

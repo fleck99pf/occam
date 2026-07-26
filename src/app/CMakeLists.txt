@@ -21,5 +21,13 @@ add_executable(occam
 
 target_link_libraries(occam PRIVATE shell32 user32 gdi32)
 
+# Deliberately a console subsystem app, despite living in the tray.
+#
+# The Windows subsystem removes the console window but also breaks redirection:
+# with no console, output has to go to CONOUT$ or a file, and writing to CONOUT$
+# bypasses pipes entirely -- so `occam selftest | ...` silently captures nothing.
+# Keeping the console subsystem preserves ordinary command-line behaviour, and
+# the window is hidden at startup when it turns out to be ours. See setupOutput.
+
 target_include_directories(occam PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(occam PRIVATE occam_core)

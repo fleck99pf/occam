@@ -172,7 +172,7 @@ HICON buildIcon(Rgb accent, int size)
 
 /// A small rounded colour chip for a menu item, matching the tray icon's centre
 /// swatch so the two are recognisably the same thing.
-HBITMAP buildSwatch(Rgb color, int size)
+HBITMAP buildSwatch(Rgb color, int size, bool active)
 {
     BITMAPV5HEADER header{};
     header.bV5Size = sizeof(header);
@@ -216,7 +216,22 @@ HBITMAP buildSwatch(Rgb color, int size)
                         ++hits;
                 }
             }
-            const double alpha = static_cast<double>(hits) / (super * super);
+            double alpha = static_cast<double>(hits) / (super * super);
+
+            // The active profile's chip gets a ring around it. Setting hbmpItem
+            // puts the swatch in the very gutter Windows draws the check mark
+            // in, so MF_CHECKED becomes invisible -- the indicator has to live
+            // inside the bitmap instead.
+            if (active)
+            {
+                const double dx = x + 0.5 - centre;
+                const double dy = y + 0.5 - centre;
+                const double d = std::sqrt(dx * dx + dy * dy);
+                const double ringInner = size * 0.44;
+                const double ringOuter = size * 0.50;
+                if (d >= ringInner && d <= ringOuter)
+                    alpha = 1.0;
+            }
             const auto channel = [&](std::uint8_t c) {
                 return static_cast<std::uint32_t>(c / 255.0 * alpha * 255.0 + 0.5);
             };
@@ -340,6 +355,9 @@ TrayApp::~TrayApp()
     for (void* swatch : swatches_)
         if (swatch != nullptr)
             DeleteObject(static_cast<HBITMAP>(swatch));
+    for (void* swatch : swatchesActive_)
+        if (swatch != nullptr)
+            DeleteObject(static_cast<HBITMAP>(swatch));
     if (titleIcon_ != nullptr)
         DeleteObject(static_cast<HBITMAP>(titleIcon_));
     if (hwnd_ != nullptr)
@@ -429,7 +447,11 @@ void TrayApp::buildSwatches()
 {
     const int size = GetSystemMetrics(SM_CXMENUCHECK);
     for (const Profile& profile : profiles())
-        swatches_.push_back(buildSwatch(profile.create()->accent(), size));
+    {
+        const Rgb accent = profile.create()->accent();
+        swatches_.push_back(buildSwatch(accent, size, false));
+        swatchesActive_.push_back(buildSwatch(accent, size, true));
+    }
 
     // The menu title carries the app's own ring mark rather than a profile
     // colour, since it identifies the application, not the current state.
@@ -658,7 +680,10 @@ void TrayApp::showMenu()
     // A non-interactive title, so the menu identifies itself. Disabled rather
     // than merely unclickable, which is what makes it read as a heading instead
     // of an option that does nothing.
-    AppendMenuW(menu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, L"occam");
+    const char* activeLabel = profiles()[activeProfile_].label;
+    std::wstring title = L"occam — ";
+    title.append(activeLabel, activeLabel + std::strlen(activeLabel));
+    AppendMenuW(menu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, title.c_str());
     if (titleIcon_ != nullptr)
     {
         MENUITEMINFOW titleInfo{};
@@ -678,12 +703,15 @@ void TrayApp::showMenu()
 
         // The colour chip beside each name is the same swatch shown at the
         // centre of the tray icon, so the mapping can be learned by using it.
-        if (i < swatches_.size() && swatches_[i] != nullptr)
+        void* chip = (i == activeProfile_ && i < swatchesActive_.size())
+                         ? swatchesActive_[i]
+                         : (i < swatches_.size() ? swatches_[i] : nullptr);
+        if (chip != nullptr)
         {
             MENUITEMINFOW info{};
             info.cbSize = sizeof(info);
             info.fMask = MIIM_BITMAP;
-            info.hbmpItem = static_cast<HBITMAP>(swatches_[i]);
+            info.hbmpItem = static_cast<HBITMAP>(chip);
             SetMenuItemInfoW(menu, kMenuBase + static_cast<UINT>(i), FALSE, &info);
         }
     }

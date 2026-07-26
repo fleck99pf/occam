@@ -19,18 +19,6 @@ Participation readParticipation(const json::Value& v, Participation fallback)
     return p;
 }
 
-const char* effectName(AmbientEffect effect)
-{
-    return effect == AmbientEffect::Breathing ? "breathing" : "rainbow";
-}
-
-bool readEffect(const std::string& name, AmbientEffect& out)
-{
-    if (name == "rainbow")   { out = AmbientEffect::Rainbow;   return true; }
-    if (name == "breathing") { out = AmbientEffect::Breathing; return true; }
-    return false;
-}
-
 }  // namespace
 
 const DeviceConfig* Config::find(const std::string& id) const
@@ -86,21 +74,6 @@ bool parseConfig(const std::string& text, Config& out, std::string& error)
     }
     if (root.contains("brightness"))
         config.brightness = static_cast<float>(root["brightness"].asNumber(1.0));
-    if (root.contains("ambient_period"))
-        config.ambientPeriod =
-            static_cast<float>(root["ambient_period"].asNumber(config.ambientPeriod));
-    if (config.ambientPeriod <= 0.0f)
-    {
-        error = "ambient_period must be greater than zero";
-        return false;
-    }
-    if (root.contains("ambient") &&
-        !readEffect(root["ambient"].asString(), config.ambient))
-    {
-        error = "unknown ambient effect '" + root["ambient"].asString()
-              + "' (expected 'rainbow' or 'breathing')";
-        return false;
-    }
 
     const json::Value& server = root["openrgb"];
     if (server.isObject())
@@ -193,8 +166,6 @@ std::string toJson(const Config& config)
     std::ostringstream out;
     out << "{\n";
     out << "    \"tick_hz\": " << config.tickHz << ",\n";
-    out << "    \"ambient\": \"" << effectName(config.ambient) << "\",\n";
-    out << "    \"ambient_period\": " << config.ambientPeriod << ",\n";
     out << "    \"brightness\": " << config.brightness << ",\n";
     out << "    \"openrgb\": { \"host\": \"" << config.openRgbHost
         << "\", \"port\": " << config.openRgbPort << " },\n";

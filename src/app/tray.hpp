@@ -68,6 +68,9 @@ private:
     /// for the app's lifetime, since a menu bitmap must outlive the popup.
     std::vector<void*> swatches_;
 
+    /// Same chips with a ring, for whichever profile is active.
+    std::vector<void*> swatchesActive_;
+
     /// Small app mark shown beside the menu's title row.
     void* titleIcon_ = nullptr;
     void* singleInstanceMutex_ = nullptr;

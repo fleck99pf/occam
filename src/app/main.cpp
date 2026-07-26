@@ -19,7 +19,8 @@
 
 namespace {
 
-void attachDevices(occam::Engine& engine, occam::openrgb::Client& client)
+void attachDevices(occam::Engine& engine, occam::openrgb::Client& client,
+                   const occam::Config& config)
 {
     // Always register the soundbar, whether or not it answers right now. It
     // powers down and leaves the USB bus when idle, so "absent at startup" is
@@ -35,7 +36,7 @@ void attachDevices(occam::Engine& engine, occam::openrgb::Client& client)
     // refresh() fills the client's own cache, which is what devices later
     // re-resolve against. Listing into a local vector left that cache empty, so
     // the very first connect() reported every device missing.
-    if (!client.connect("127.0.0.1", occam::openrgb::kDefaultPort)
+    if (!client.connect(config.openRgbHost, config.openRgbPort)
         || !client.refresh())
     {
         std::printf("  OpenRGB: %s\n", client.lastError().c_str());
@@ -80,6 +81,56 @@ void attachDevices(occam::Engine& engine, occam::openrgb::Client& client)
                     device->ledCount());
         engine.addDevice(std::move(device));
     }
+}
+
+/// Decide where output goes, and hide the console window if it is ours.
+///
+/// A tray app must not show a console, but the obvious fix -- building for the
+/// Windows subsystem -- breaks redirection: with no console, output has to go to
+/// CONOUT$ or a file, and CONOUT$ bypasses pipes, so `occam selftest | ...`
+/// captures nothing at all.
+///
+/// So the console subsystem is kept and the two cases are distinguished by
+/// *ownership*. GetConsoleProcessList reports how many processes share this
+/// console: exactly one means Windows made it for us, so it is ours to hide and
+/// nobody is reading it. More than one means we inherited a terminal, which must
+/// be left alone -- hiding it would hide the window someone is typing in.
+std::string setupOutput()
+{
+    DWORD owners[2] = {};
+    const DWORD count = GetConsoleProcessList(owners, 2);
+    const bool consoleIsOurs = count == 1;
+
+    if (!consoleIsOurs)
+    {
+        // Inherited a terminal: leave stdout exactly as it is so redirection and
+        // pipes behave normally.
+        std::setvbuf(stdout, nullptr, _IONBF, 0);
+        return {};
+    }
+
+    // Our own console, which means nothing is watching it: hide the window and
+    // send output to a log instead. Without this every diagnostic is lost, and
+    // the hotplug bugs proved how much that costs.
+    if (HWND console = GetConsoleWindow())
+        ShowWindow(console, SW_HIDE);
+
+    // %LOCALAPPDATA% rather than %PROGRAMDATA%: per-user and reliably writable
+    // even when running unelevated.
+    const char* localAppData = std::getenv("LOCALAPPDATA");
+    if (localAppData == nullptr)
+        return {};
+
+    const std::string directory = std::string(localAppData) + "\\occam";
+    CreateDirectoryA(directory.c_str(), nullptr);
+    const std::string logPath = directory + "\\occam.log";
+
+    FILE* stream = nullptr;
+    if (freopen_s(&stream, logPath.c_str(), "w", stdout) != 0)
+        return {};
+    freopen_s(&stream, logPath.c_str(), "a", stderr);
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    return logPath;
 }
 
 }  // namespace
@@ -397,13 +448,14 @@ int previewEffect(const char* profileId, float atTime)
 
 int main(int argc, char** argv)
 {
-    // Unbuffer stdout. Redirected output is otherwise block-buffered, and this
-    // process then blocks in a message loop for hours, so startup diagnostics
-    // would never reach the file. _IOLBF is not an option: the Windows CRT
-    // treats line buffering as full buffering, which is why this is _IONBF.
-    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    // Unbuffered throughout: this process blocks in a message loop for hours, so
+    // anything still sitting in a buffer is effectively lost. _IOLBF would not
+    // help -- the Windows CRT implements line buffering as full buffering.
+    const std::string logPath = setupOutput();
 
     std::printf("%s %s\n\n", occam::kProjectName, occam::kVersion);
+    if (!logPath.empty())
+        std::printf("log: %s\n", logPath.c_str());
 
     // Scan for a subcommand anywhere, and reject anything unrecognised.
     //
@@ -495,7 +547,7 @@ int main(int argc, char** argv)
 
     occam::Engine engine(config);
     occam::openrgb::Client client;
-    attachDevices(engine, client);
+    attachDevices(engine, client, config);
 
     if (engine.deviceCount() == 0)
     {
