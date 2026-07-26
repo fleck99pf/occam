@@ -50,6 +50,11 @@ private:
     void buildPositions();
     void buildKeyMap();
 
+    /// Stable identity, captured once. Controller indices are positional and
+    /// shift when OpenRGB re-enumerates, so they cannot be an identity.
+    std::string deviceName_;
+    std::string deviceLocation_;
+
     openrgb::Client* client_ = nullptr;
     openrgb::Controller controller_;
     std::string id_;

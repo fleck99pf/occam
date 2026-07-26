@@ -73,6 +73,10 @@ public:
     Client& operator=(const Client&) = delete;
 
     bool connect(const std::string& host, std::uint16_t port);
+
+    /// Reconnect to the host and port last passed to connect().
+    bool reconnect();
+
     void disconnect();
     bool isConnected() const { return socket_ != ~0ull; }
 
@@ -81,6 +85,23 @@ public:
 
     /// Read every controller the server knows about.
     bool listControllers(std::vector<Controller>& out);
+
+    /// Re-read the controller list into the client's own cache.
+    ///
+    /// Necessary after any device change: OpenRGB re-enumerates when hardware
+    /// comes or goes, and controller *indices* are positional, so a cached one
+    /// silently starts addressing a different device.
+    bool refresh();
+
+    const std::vector<Controller>& controllers() const { return controllers_; }
+
+    /// Find a controller by name, preferring an exact location match.
+    ///
+    /// Name alone is the practical identity here -- location is stable when the
+    /// device returns to the same port, but a KVM switch may not guarantee that,
+    /// so it refines the match rather than gating it.
+    const Controller* find(const std::string& name,
+                           const std::string& location) const;
 
     /// Switch a controller to its direct/custom mode, which is what an external
     /// animation engine needs -- otherwise each frame is a mode change the
@@ -99,6 +120,9 @@ private:
     bool negotiateVersion();
 
     unsigned long long socket_ = ~0ull;
+    std::string host_;
+    std::uint16_t port_ = kDefaultPort;
+    std::vector<Controller> controllers_;
     std::uint32_t protocolVersion_ = 0;
     std::string lastError_;
     std::vector<std::byte> scratch_;

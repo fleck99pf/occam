@@ -15,6 +15,8 @@ OpenRgbDevice::OpenRgbDevice(openrgb::Client& client,
       sampling_(sampling),
       region_(region)
 {
+    deviceName_ = controller_.name;
+    deviceLocation_ = controller_.location;
     buildPositions();
     buildKeyMap();
     scratch_.resize(positions_.size());
@@ -139,14 +141,40 @@ void OpenRgbDevice::ledPosition(std::size_t index, float& x, float& y) const
 
 bool OpenRgbDevice::connect()
 {
-    if (client_ == nullptr || !client_->isConnected())
-    {
-        available_ = false;
+    available_ = false;
+    if (client_ == nullptr)
         return false;
+
+    if (!client_->isConnected() && !client_->reconnect())
+        return false;
+
+    // Re-resolve by identity every time, rather than trusting the index we were
+    // constructed with. OpenRGB re-enumerates whenever hardware comes or goes
+    // and its controller indices are positional, so after a KVM switch a cached
+    // index quietly addresses a different device -- or none. That is exactly
+    // how the keyboard failed to come back while the mouse appeared fine: its
+    // index happened to survive and the keyboard's did not.
+    if (!client_->refresh())
+        return false;
+
+    const openrgb::Controller* found =
+        client_->find(deviceName_, deviceLocation_);
+    if (found == nullptr)
+        return false;   // genuinely gone; try again later
+
+    const bool layoutChanged = found->ledCount != controller_.ledCount;
+    controller_ = *found;
+    if (layoutChanged || positions_.size() != controller_.ledCount)
+    {
+        // A returning device is not assumed identical to the one that left.
+        buildPositions();
+        buildKeyMap();
+        scratch_.resize(positions_.size());
     }
 
     // Direct mode is what an external animation engine needs; without it every
-    // frame is a mode change the device may persist to flash.
+    // frame is a mode change the device may persist to flash. It must be re-set
+    // after a reconnect, since the device came back in its hardware mode.
     client_->setCustomMode(controller_.index);
     available_ = true;
     return true;

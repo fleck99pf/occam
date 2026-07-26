@@ -373,12 +373,16 @@ void Engine::tick()
 
     if (deviceChangePending_.exchange(false))
     {
-        // Something arrived or left. Retry everything now instead of waiting
-        // out a backoff, and re-present, since a device that just came back has
-        // forgotten whatever it was showing.
+        // Something arrived or left. Reconnect *every* device, including ones
+        // that still claim to be available: an OpenRGB device whose controller
+        // index has shifted underneath it reports success on every write while
+        // lighting nothing, so waiting for a failure would wait forever. This
+        // is the only point where a stale device gets re-resolved.
         const auto now = std::chrono::steady_clock::now();
         for (DeviceSlot& slot : slots_)
         {
+            if (slot.device != nullptr && slot.config.enabled)
+                slot.device->connect();
             slot.nextReconnect = now;
             slot.reconnectFailures = 0;
             slot.settledWrites = 0;

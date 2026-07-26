@@ -19,6 +19,7 @@ constexpr std::uint32_t kRequestProtocolVersion = 40;
 constexpr std::uint32_t kSetClientName = 50;
 constexpr std::uint32_t kUpdateLeds = 1050;
 constexpr std::uint32_t kSetCustomMode = 1100;
+constexpr std::uint32_t kDeviceListUpdated = 100;
 
 /// Winsock needs one process-wide startup. Tied to a static so the client can
 /// be constructed anywhere without the caller thinking about it.
@@ -119,6 +120,8 @@ bool Client::connect(const std::string& host, std::uint16_t port)
 {
     ensureWinsock();
     disconnect();
+    host_ = host;
+    port_ = port;
 
     addrinfo hints{};
     hints.ai_family = AF_INET;
@@ -168,6 +171,34 @@ bool Client::connect(const std::string& host, std::uint16_t port)
         return false;
     }
     return true;
+}
+
+bool Client::reconnect()
+{
+    if (host_.empty())
+        return false;
+    return connect(host_, port_);
+}
+
+bool Client::refresh()
+{
+    return listControllers(controllers_);
+}
+
+const Controller* Client::find(const std::string& name,
+                               const std::string& location) const
+{
+    const Controller* byName = nullptr;
+    for (const Controller& controller : controllers_)
+    {
+        if (controller.name != name)
+            continue;
+        if (!location.empty() && controller.location == location)
+            return &controller;   // exact match, same port
+        if (byName == nullptr)
+            byName = &controller;
+    }
+    return byName;
 }
 
 void Client::disconnect()
@@ -292,6 +323,14 @@ bool Client::recvPacket(std::uint32_t& device, std::uint32_t& packetId,
     payload.assign(size, std::byte{});
     if (size > 0 && !recvExact(payload.data(), size))
         return false;
+
+    // The server pushes DEVICE_LIST_UPDATED unprompted whenever its hardware
+    // list changes. Left in the stream it would be mistaken for the reply to
+    // whatever we asked next, desynchronising every subsequent exchange, so
+    // discard it here and read on.
+    if (packetId == kDeviceListUpdated)
+        return recvPacket(device, packetId, payload);
+
     return true;
 }
 
