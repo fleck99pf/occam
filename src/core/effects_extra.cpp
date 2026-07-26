@@ -306,7 +306,8 @@ void LifeEffect::render(Canvas& canvas, float t, float dt)
 // --------------------------------------------------------------------- fire
 
 FireEffect::FireEffect()
-    : heat_(static_cast<std::size_t>(kWidth) * kHeight, 0.0f)
+    : heat_(static_cast<std::size_t>(kWidth) * kHeight, 0.0f),
+      fuel_(static_cast<std::size_t>(kWidth), 0.5f)
 {
 }
 
@@ -322,14 +323,32 @@ void FireEffect::render(Canvas& canvas, float t, float dt)
     {
         accumulator_ -= stepTime;
 
-        // Seed the bottom row. The keyboard occupies the lower canvas, so this
-        // is the key row nearest the user: fire rises away from them, and the
-        // soundbar above catches the glow as smoke.
+        // A slow global envelope, so the fire genuinely dies down at times
+        // rather than burning at full height forever. Without this the whole
+        // keyboard stays lit permanently, which is too much for a work machine.
+        envelopePhase_ += stepTime * 0.13f;   // a lull roughly every ~45s
+        const float envelope =
+            0.52f + 0.48f * std::pow(0.5f + 0.5f * std::sin(envelopePhase_), 1.1f);
+
+        // Per-column fuel drifts rather than being redrawn each step. Reseeding
+        // from scratch every frame is what made this flicker: the source was
+        // pure high-frequency noise. Drifting fuel gives flames that wander and
+        // gutter, and lets individual columns fall dark for a while.
         for (int x = 0; x < kWidth; ++x)
         {
-            const float r = randomUnit(seed_);
+            // Biased upward: an unbiased walk averages 0.5, which after the
+            // envelope and threshold left almost nothing burning at all.
+            const float target = 0.52f + 0.48f * randomUnit(seed_);
+            fuel_[static_cast<std::size_t>(x)] +=
+                (target - fuel_[static_cast<std::size_t>(x)]) * 0.07f;
+
+            // Sub-threshold columns produce no flame at all, so there are gaps
+            // along the base instead of a continuous wall of fire.
+            const float f = fuel_[static_cast<std::size_t>(x)] * envelope;
+            const float seedHeat = f < 0.19f ? 0.0f : (f - 0.19f) / 0.81f;
+
             heat_[static_cast<std::size_t>(kHeight - 1) * kWidth + x] =
-                r > 0.25f ? 0.75f + 0.25f * r : 0.25f * r;
+                seedHeat * (0.85f + 0.15f * randomUnit(seed_));
         }
 
         for (int y = 0; y < kHeight - 1; ++y)
@@ -344,7 +363,7 @@ void FireEffect::render(Canvas& canvas, float t, float dt)
                     + heat_[static_cast<std::size_t>(below) * kWidth + x] * 2.0f
                     + heat_[static_cast<std::size_t>(below) * kWidth + right];
 
-                const float cool = 0.055f + 0.05f * randomUnit(seed_);
+                const float cool = 0.050f + 0.040f * randomUnit(seed_);
                 heat_[static_cast<std::size_t>(y) * kWidth + x] =
                     std::max(0.0f, sum * 0.25f - cool);
             }
@@ -390,11 +409,11 @@ void MetaballsEffect::render(Canvas& canvas, float t, float dt)
     struct Ball { float x; float y; float r; };
     const Ball balls[3] = {
         {0.5f + 0.34f * std::sin(t * 0.13f),
-         0.5f + 0.30f * std::cos(t * 0.17f), 0.20f},
+         0.5f + 0.30f * std::cos(t * 0.17f), 0.145f},
         {0.5f + 0.30f * std::sin(t * 0.09f + 2.1f),
-         0.5f + 0.26f * std::cos(t * 0.21f + 1.3f), 0.16f},
+         0.5f + 0.26f * std::cos(t * 0.21f + 1.3f), 0.120f},
         {0.5f + 0.26f * std::sin(t * 0.23f + 4.2f),
-         0.5f + 0.22f * std::cos(t * 0.11f + 3.7f), 0.13f},
+         0.5f + 0.22f * std::cos(t * 0.11f + 3.7f), 0.098f},
     };
 
     const float aspect = static_cast<float>(canvas.width())
@@ -419,10 +438,24 @@ void MetaballsEffect::render(Canvas& canvas, float t, float dt)
                 field += ball.r * ball.r / (dx * dx + dy * dy + 0.0008f);
             }
 
-            const float v = std::clamp(field * 0.30f, 0.0f, 1.0f);
+            // Threshold around the classic iso-surface at field == 1 instead of
+            // scaling the raw field. Scaling spread brightness across the whole
+            // canvas, so the blobs had no edge and read as a wash rather than
+            // as objects. A narrow band either side of the surface gives them a
+            // definite boundary while still merging smoothly when they meet.
+            constexpr float kSurfaceIn = 0.80f;
+            constexpr float kSurfaceOut = 1.75f;
+            const float v = std::clamp((field - kSurfaceIn) / (kSurfaceOut - kSurfaceIn),
+                                       0.0f, 1.0f);
             const float shaped = v * v * (3.0f - 2.0f * v);  // smoothstep
+
+            // A faint halo outside the surface keeps them from looking cut out
+            // of black, without lighting the whole field.
+            const float halo = std::clamp(field * 0.16f, 0.0f, 0.14f);
+            const float value = std::min(1.0f, halo + shaped * 0.92f);
+
             canvas.at(px, py) =
-                fromRgb(fromHsv(0.78f - shaped * 0.22f, 0.75f, 0.06f + shaped * 0.94f));
+                fromRgb(fromHsv(0.78f - shaped * 0.22f, 0.78f, value));
         }
     }
 }

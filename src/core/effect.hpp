@@ -323,7 +323,14 @@ private:
     static constexpr int kHeight = 12;
 
     std::vector<float> heat_;
+
+    /// Per-column fuel, drifting rather than redrawn each step. Reseeding from
+    /// scratch every frame makes the base pure high-frequency noise, which is
+    /// what reads as flicker.
+    std::vector<float> fuel_;
+
     float accumulator_ = 0.0f;
+    float envelopePhase_ = 0.0f;
     unsigned seed_ = 0xBEEF01u;
 };
 

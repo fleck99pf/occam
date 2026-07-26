@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 
+#include "core/canvas.hpp"
 #include "core/engine.hpp"
 #include "core/leviathan_device.hpp"
 #include "core/openrgb_client.hpp"
@@ -233,6 +234,63 @@ int keyTest(occam::Engine& engine)
     return pass ? 0 : 1;
 }
 
+/// Render effects headlessly and report how bright and how covered they are.
+///
+/// "Too intense" and "does not read as objects" are measurable rather than
+/// purely subjective: mean brightness says how much of the keyboard is lit at
+/// once, and coverage -- the share of cells above a threshold -- distinguishes
+/// distinct shapes from an even wash.
+int effectStat(float seconds)
+{
+    occam::Canvas canvas(32, 12);
+    const float dt = 1.0f / 30.0f;
+
+    std::printf("  %-14s %8s %8s %8s %8s\n",
+                "profile", "mean", "peak", "cover%", "dark%");
+
+    for (const auto& profile : occam::profiles())
+    {
+        auto effect = profile.create();
+        float meanSum = 0.0f;
+        float peak = 0.0f;
+        float coverSum = 0.0f;
+        int frames = 0;
+        int darkFrames = 0;
+
+        for (float t = 0.0f; t < seconds; t += dt)
+        {
+            effect->render(canvas, t, dt);
+            float total = 0.0f;
+            int covered = 0;
+            for (std::size_t y = 0; y < canvas.height(); ++y)
+            {
+                for (std::size_t x = 0; x < canvas.width(); ++x)
+                {
+                    const occam::Texel& c = canvas.at(x, y);
+                    const float v = (c.r + c.g + c.b) / 3.0f;
+                    total += v;
+                    if (v > 0.30f)
+                        ++covered;
+                    peak = std::max(peak, v);
+                }
+            }
+            const float cells =
+                static_cast<float>(canvas.width() * canvas.height());
+            const float mean = total / cells;
+            meanSum += mean;
+            coverSum += static_cast<float>(covered) / cells;
+            if (mean < 0.08f)
+                ++darkFrames;
+            ++frames;
+        }
+
+        std::printf("  %-14s %8.3f %8.3f %7.1f%% %7.1f%%\n", profile.id,
+                    meanSum / frames, peak, 100.0f * coverSum / frames,
+                    100.0f * darkFrames / frames);
+    }
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     // Unbuffer stdout. Redirected output is otherwise block-buffered, and this
@@ -242,6 +300,9 @@ int main(int argc, char** argv)
     std::setvbuf(stdout, nullptr, _IONBF, 0);
 
     std::printf("%s %s\n\n", occam::kProjectName, occam::kVersion);
+
+    if (argc > 1 && std::string(argv[1]) == "effectstat")
+        return effectStat(argc > 2 ? std::strtof(argv[2], nullptr) : 60.0f);
 
     occam::Config config = occam::Config::defaults();
     occam::Engine engine(config);
