@@ -1,0 +1,217 @@
+#include "core/engine.hpp"
+
+#include <algorithm>
+
+namespace occam {
+namespace {
+
+/// Tick rate used when the active effect cannot change on its own.
+///
+/// Not zero, because the loop still needs to notice a profile switch or a
+/// device coming back. Four times a second is imperceptible as latency and
+/// costs essentially nothing over a working day.
+constexpr int kIdleTickHz = 4;
+
+/// The canvas is deliberately coarser than the keyboard's 22x6. Effects are
+/// smooth fields, and a larger canvas would cost more to render for detail no
+/// device can show -- the soundbar averages it away and the mouse ignores
+/// position entirely.
+constexpr std::size_t kCanvasWidth = 32;
+constexpr std::size_t kCanvasHeight = 12;
+
+}  // namespace
+
+Engine::Engine(Config config)
+    : config_(std::move(config)),
+      canvas_(kCanvasWidth, kCanvasHeight),
+      timer_(config_.tickHz)
+{
+    started_ = std::chrono::steady_clock::now();
+    lastRender_ = started_;
+}
+
+void Engine::addDevice(std::unique_ptr<IRgbDevice> device)
+{
+    if (device == nullptr)
+        return;
+
+    DeviceSlot slot;
+    const DeviceConfig* configured = config_.find(device->id());
+    slot.config = configured != nullptr ? *configured : DeviceConfig{};
+    if (configured == nullptr)
+        slot.config.id = device->id();
+
+    slot.frame.resize(device->ledCount());
+    slot.lastPresented.resize(device->ledCount());
+    slot.device = std::move(device);
+    slots_.push_back(std::move(slot));
+}
+
+void Engine::setEffect(std::unique_ptr<IEffect> effect)
+{
+    effect_ = std::move(effect);
+    started_ = std::chrono::steady_clock::now();
+    lastRender_ = started_;
+    renderedOnce_ = false;
+    timer_.setRate(config_.tickHz);
+    timer_.reset();
+}
+
+void Engine::sample(const IRgbDevice& device, std::vector<Rgb>& out) const
+{
+    const CanvasRegion region = device.region();
+    out.resize(device.ledCount());
+
+    switch (device.sampling())
+    {
+    case Sampling::Point:
+        for (std::size_t i = 0; i < out.size(); ++i)
+        {
+            float x = 0.0f;
+            float y = 0.0f;
+            device.ledPosition(i, x, y);
+            out[i] = toRgb(canvas_.sample(x, y));
+        }
+        break;
+
+    case Sampling::HorizontalWash:
+    {
+        // Per column, average a broad slab. The soundbar is a diffuse
+        // reflector, so averaging models the optics rather than discarding
+        // detail it could otherwise have shown.
+        const std::size_t columns = device.width() > 0 ? device.width() : out.size();
+        const std::size_t rows = device.height() > 0 ? device.height() : 1;
+        for (std::size_t col = 0; col < columns; ++col)
+        {
+            const float x0 = static_cast<float>(col) / static_cast<float>(columns);
+            const float x1 = static_cast<float>(col + 1) / static_cast<float>(columns);
+            const Rgb color = toRgb(
+                canvas_.average(x0, region.y0, x1, region.y0 + region.washHeight));
+            for (std::size_t row = 0; row < rows; ++row)
+            {
+                const std::size_t index = row * columns + col;
+                if (index < out.size())
+                    out[index] = color;
+            }
+        }
+        break;
+    }
+
+    case Sampling::Ambient:
+    {
+        const Rgb color =
+            toRgb(canvas_.average(region.x0, region.y0, region.x1, region.y1));
+        std::fill(out.begin(), out.end(), color);
+        break;
+    }
+    }
+}
+
+void Engine::renderCanvas(float t, float dt)
+{
+    if (effect_ == nullptr)
+    {
+        canvas_.clear();
+        return;
+    }
+    effect_->render(canvas_, t, dt);
+    ++stats_.renders;
+}
+
+void Engine::presentAll()
+{
+    const auto now = std::chrono::steady_clock::now();
+
+    for (DeviceSlot& slot : slots_)
+    {
+        if (slot.device == nullptr || !slot.config.enabled)
+            continue;
+        if (!slot.config.participation.ambient)
+            continue;
+
+        if (!slot.device->available())
+        {
+            // Attempt a reconnect, but do not let a missing device stall the
+            // loop: one dead USB port must not affect the others.
+            if (!slot.device->connect())
+                continue;
+        }
+
+        // Per-device rate cap, for devices that cannot take the full tick rate.
+        if (slot.config.maxFps > 0 && now < slot.nextAllowedWrite)
+        {
+            ++slot.skipped;
+            continue;
+        }
+
+        sample(*slot.device, slot.frame);
+
+        if (slot.config.brightness != 1.0f || config_.brightness != 1.0f)
+        {
+            const float factor = slot.config.brightness * config_.brightness;
+            for (Rgb& color : slot.frame)
+                color = scale(color, factor);
+        }
+
+        // Skip writes that would change nothing. This is what keeps a static
+        // profile genuinely free rather than merely cheap, and it also covers
+        // effects that happen to be momentarily still.
+        if (slot.hasPresented && slot.frame == slot.lastPresented)
+        {
+            ++slot.skipped;
+            ++stats_.skippedWrites;
+            continue;
+        }
+
+        if (slot.device->present(slot.frame))
+        {
+            slot.lastPresented = slot.frame;
+            slot.hasPresented = true;
+            ++slot.writes;
+            ++stats_.writes;
+            if (slot.config.maxFps > 0)
+                slot.nextAllowedWrite =
+                    now + std::chrono::microseconds(1'000'000 / slot.config.maxFps);
+        }
+    }
+}
+
+void Engine::tick()
+{
+    ++stats_.ticks;
+
+    const auto now = std::chrono::steady_clock::now();
+    const float t = std::chrono::duration<float>(now - started_).count();
+    const float dt = std::chrono::duration<float>(now - lastRender_).count();
+
+    const bool animated = effect_ != nullptr && effect_->isAnimated();
+    const bool needsRedraw = effect_ != nullptr && effect_->needsRedraw();
+
+    if (animated || needsRedraw || !renderedOnce_)
+    {
+        renderCanvas(t, dt);
+        lastRender_ = now;
+        renderedOnce_ = true;
+        presentAll();
+        timer_.setRate(config_.tickHz);
+    }
+    else
+    {
+        // Nothing can have changed. Drop to the idle rate and do not even
+        // rebuild the canvas -- this is the case that has to cost nothing,
+        // because it is what the machine does most of the day.
+        ++stats_.idleTicks;
+        timer_.setRate(kIdleTickHz);
+    }
+
+    timer_.waitForNextFrame();
+}
+
+void Engine::shutdown()
+{
+    for (DeviceSlot& slot : slots_)
+        if (slot.device != nullptr && slot.device->available())
+            slot.device->releaseToHardware();
+}
+
+}  // namespace occam

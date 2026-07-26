@@ -6,6 +6,12 @@ add_library(occam_core STATIC
     config.cpp
     config.hpp
     device.hpp
+    effect.cpp
+    effect.hpp
+    engine.cpp
+    engine.hpp
+    frame_timer.cpp
+    frame_timer.hpp
     json.cpp
     json.hpp
     leviathan_device.cpp
