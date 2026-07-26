@@ -26,7 +26,12 @@ namespace {
 constexpr float kFieldTop = 0.35f;
 
 constexpr float kPaddleInset = 1.6f;
-constexpr float kPaddleThickness = 0.9f;
+/// Paddle thickness, per orientation, in cells across the along-axis.
+///
+/// Horizontal paddles are thin bars on a 32-cell axis and were losing against
+/// vertical's 11-cell-wide ones, so they are deliberately chunkier.
+constexpr float kThicknessHorizontal = 1.5f;
+constexpr float kThicknessVertical = 1.0f;
 constexpr float kBallRadius = 0.62f;
 
 /// Seconds for the ball to cross the field, whichever axis that is.
@@ -37,8 +42,14 @@ constexpr float kCrossSeconds = 3.3f;
 
 /// Paddle length as a fraction of the across-axis. Vertical gets a little more,
 /// since its paddles span the wide axis and read as thinner.
-constexpr float kPaddleFractionHorizontal = 0.14f;
+constexpr float kPaddleFractionHorizontal = 0.24f;
 constexpr float kPaddleFractionVertical = 0.17f;
+
+/// Paddle brightness, per orientation. Vertical paddles cover roughly five
+/// times the area, so equal brightness makes them drown the ball -- the thing
+/// the eye actually needs to follow.
+constexpr float kPaddleLevelHorizontal = 0.90f;
+constexpr float kPaddleLevelVertical = 0.45f;
 
 constexpr Rgb kBallColor{240, 245, 235};
 constexpr Rgb kLowColor{120, 220, 235};
@@ -97,6 +108,24 @@ void drawRect(Canvas& canvas, float x0, float y0, float x1, float y1,
     }
 }
 
+/// Add a soft point of light at a subpixel position, for trail samples.
+void addLightAt(Canvas& canvas, float cx, float cy, Rgb color, float intensity)
+{
+    for (int y = static_cast<int>(std::floor(cy - 1.0f));
+         y <= static_cast<int>(std::ceil(cy + 1.0f)); ++y)
+    {
+        for (int x = static_cast<int>(std::floor(cx - 1.0f));
+             x <= static_cast<int>(std::ceil(cx + 1.0f)); ++x)
+        {
+            const float dx = (static_cast<float>(x) + 0.5f) - cx;
+            const float dy = (static_cast<float>(y) + 0.5f) - cy;
+            const float d = std::sqrt(dx * dx + dy * dy);
+            addLight(canvas, x, y, color,
+                     std::clamp(1.0f - d, 0.0f, 1.0f) * intensity);
+        }
+    }
+}
+
 void drawBall(Canvas& canvas, float cx, float cy, Rgb color)
 {
     for (int y = static_cast<int>(std::floor(cy - kBallRadius - 1.0f));
@@ -148,10 +177,11 @@ void PongEffect::step(float dt, float along, float across)
     flashLow_ = std::max(0.0f, flashLow_ - dt * 2.0f);
     flashHigh_ = std::max(0.0f, flashHigh_ - dt * 2.0f);
 
+    const bool vertical = orientation_ == Orientation::Vertical;
     const float speed = along / kCrossSeconds;
-    const float paddleHalf = across
-        * (orientation_ == Orientation::Vertical ? kPaddleFractionVertical
-                                                 : kPaddleFractionHorizontal);
+    const float paddleHalf = across * (vertical ? kPaddleFractionVertical
+                                                : kPaddleFractionHorizontal);
+    const float thickness = vertical ? kThicknessVertical : kThicknessHorizontal;
 
     float a = ballAlong_ * along + velAlong_ * speed * dt;
     float c = ballAcross_ * across + velAcross_ * speed * dt;
@@ -175,19 +205,19 @@ void PongEffect::step(float dt, float along, float across)
 
     // Paddle collisions. Contact point steers the bounce, as in the original:
     // catching the ball on the end of a paddle sends it off at a sharper angle.
-    if (velAlong_ < 0.0f && a - kBallRadius <= lowA + kPaddleThickness * 0.5f
+    if (velAlong_ < 0.0f && a - kBallRadius <= lowA + thickness * 0.5f
         && a > lowA - 1.0f
         && std::fabs(c - lowC) <= paddleHalf + kBallRadius)
     {
-        a = lowA + kPaddleThickness * 0.5f + kBallRadius;
+        a = lowA + thickness * 0.5f + kBallRadius;
         velAlong_ = std::fabs(velAlong_);
         velAcross_ += (c - lowC) / paddleHalf * 0.35f;
     }
-    else if (velAlong_ > 0.0f && a + kBallRadius >= highA - kPaddleThickness * 0.5f
+    else if (velAlong_ > 0.0f && a + kBallRadius >= highA - thickness * 0.5f
              && a < highA + 1.0f
              && std::fabs(c - highC) <= paddleHalf + kBallRadius)
     {
-        a = highA - kPaddleThickness * 0.5f - kBallRadius;
+        a = highA - thickness * 0.5f - kBallRadius;
         velAlong_ = -std::fabs(velAlong_);
         velAcross_ += (c - highC) / paddleHalf * 0.35f;
     }
@@ -255,6 +285,13 @@ void PongEffect::render(Canvas& canvas, float t, float dt)
 
     const float paddleHalf = across * (vertical ? kPaddleFractionVertical
                                                 : kPaddleFractionHorizontal);
+    const float thickness = vertical ? kThicknessVertical : kThicknessHorizontal;
+
+    // Vertical paddles cover roughly five times the area of horizontal ones, so
+    // equal brightness lets them drown out the ball -- the one thing the eye
+    // actually needs to follow.
+    const float paddleLevel = vertical ? kPaddleLevelVertical
+                                       : kPaddleLevelHorizontal;
 
     // Map along/across back to x/y only here, at draw time.
     // Map along/across to x/y, then shift down into the keyboard band.
@@ -276,18 +313,51 @@ void PongEffect::render(Canvas& canvas, float t, float dt)
             rect(netA, static_cast<float>(i) + 0.15f,
                  netA + 1.0f, static_cast<float>(i) + 0.85f, kNetColor, 1.0f);
 
-    rect(kPaddleInset - kPaddleThickness * 0.5f, lowPaddle_ * across - paddleHalf,
-         kPaddleInset + kPaddleThickness * 0.5f, lowPaddle_ * across + paddleHalf,
-         kLowColor, 0.85f);
-    rect(along - kPaddleInset - kPaddleThickness * 0.5f,
+    rect(kPaddleInset - thickness * 0.5f, lowPaddle_ * across - paddleHalf,
+         kPaddleInset + thickness * 0.5f, lowPaddle_ * across + paddleHalf,
+         kLowColor, paddleLevel);
+    rect(along - kPaddleInset - thickness * 0.5f,
          highPaddle_ * across - paddleHalf,
-         along - kPaddleInset + kPaddleThickness * 0.5f,
-         highPaddle_ * across + paddleHalf, kHighColor, 0.85f);
+         along - kPaddleInset + thickness * 0.5f,
+         highPaddle_ * across + paddleHalf, kHighColor, paddleLevel);
 
     const float ballA = ballAlong_ * along;
     const float ballC = ballAcross_ * across;
     const float ballScreenX = vertical ? ballC : ballA;
     const float ballScreenY = (vertical ? ballA : ballC) + fieldTop;
+
+    // Record the position, then draw the tail oldest-first so the ball itself
+    // lands on top and stays the brightest thing on the field.
+    if (trailCount_ < kTrailLength)
+    {
+        trailX_[trailCount_] = ballScreenX;
+        trailY_[trailCount_] = ballScreenY;
+        ++trailCount_;
+    }
+    else
+    {
+        for (int i = 0; i + 1 < kTrailLength; ++i)
+        {
+            trailX_[i] = trailX_[i + 1];
+            trailY_[i] = trailY_[i + 1];
+        }
+        trailX_[kTrailLength - 1] = ballScreenX;
+        trailY_[kTrailLength - 1] = ballScreenY;
+    }
+
+    for (int i = 0; i + 1 < trailCount_; ++i)
+    {
+        // A serve teleports the ball to the centre; without this the tail draws
+        // a bright streak across the whole field on every point.
+        const float dx = trailX_[i + 1] - trailX_[i];
+        const float dy = trailY_[i + 1] - trailY_[i];
+        if (dx * dx + dy * dy > 9.0f)
+            continue;
+
+        const float age = static_cast<float>(i + 1) / static_cast<float>(trailCount_);
+        addLightAt(canvas, trailX_[i], trailY_[i], kBallColor, age * age * 0.45f);
+    }
+
     drawBall(canvas, ballScreenX, ballScreenY, kBallColor);
 
     // The soundbar's band carries a derived signal rather than any part of the

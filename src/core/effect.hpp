@@ -411,6 +411,17 @@ private:
 
     float flashLow_ = 0.0f;
     float flashHigh_ = 0.0f;
+
+    /// Recent ball positions, in canvas cells, newest last.
+    ///
+    /// A single lit cell moving across a 32x12 field is genuinely hard to
+    /// follow, especially in vertical play where the two long paddles light far
+    /// more cells than the ball does. A short fading tail makes it trackable
+    /// without making it brighter than everything else.
+    static constexpr int kTrailLength = 7;
+    float trailX_[kTrailLength]{};
+    float trailY_[kTrailLength]{};
+    int trailCount_ = 0;
     unsigned seed_ = 0x504F4E47u;
 };
 
