@@ -24,6 +24,7 @@ constexpr wchar_t kMutexName[] = L"Local\\OccamSingleInstance";
 constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT kMenuBase = 1000;
 constexpr UINT kMenuExit = 900;
+constexpr UINT kMenuRestart = 901;
 
 /// Build the tray icon: the RGB aperture ring, with the active profile's colour
 /// as a swatch at its centre.
@@ -570,6 +571,49 @@ void TrayApp::selectProfile(std::size_t index)
     state.save();
 }
 
+void TrayApp::restartSelf()
+{
+    wchar_t exePath[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) == 0)
+        return;
+
+    // Hand the replacement our pid so it waits for us to exit before opening
+    // any device. Without that the two briefly contend for the same HID handles
+    // and the new one starts up with devices it cannot claim.
+    //
+    // The active profile is not passed along: it is already persisted, so the
+    // replacement restores it the same way it would after a reboot. One code
+    // path, not two.
+    std::wstring command = L"\"" + std::wstring(exePath) + L"\" --restart-after "
+                         + std::to_wstring(GetCurrentProcessId());
+
+    // Release the single-instance mutex first, or the replacement refuses to
+    // start on the grounds that we are still running.
+    if (singleInstanceMutex_ != nullptr)
+    {
+        ReleaseMutex(singleInstanceMutex_);
+        CloseHandle(singleInstanceMutex_);
+        singleInstanceMutex_ = nullptr;
+    }
+
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+
+    if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE,
+                       CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
+    {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        PostQuitMessage(0);
+    }
+    else
+    {
+        std::printf("[restart] could not relaunch (error %lu)\n", GetLastError());
+        std::fflush(stdout);
+    }
+}
+
 void TrayApp::showMenu()
 {
     HMENU menu = CreatePopupMenu();
@@ -609,6 +653,7 @@ void TrayApp::showMenu()
         }
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kMenuRestart, L"Restart");
     AppendMenuW(menu, MF_STRING, kMenuExit, L"Exit");
 
     POINT cursor{};
@@ -642,6 +687,10 @@ long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
         if (id == kMenuExit)
         {
             PostQuitMessage(0);
+        }
+        else if (id == kMenuRestart)
+        {
+            restartSelf();
         }
         else if (id >= kMenuBase && id < kMenuBase + profiles().size())
         {

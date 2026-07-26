@@ -311,6 +311,16 @@ int hotplugTest(occam::Engine& engine)
     {
         const std::string name = engine.slot(victim).device->name();
 
+        // Only exercise devices that are actually here. The soundbar powers
+        // down and leaves the USB bus when idle, so "absent" is an ordinary
+        // state -- failing the suite for it would make the test report the
+        // room's state rather than the code's.
+        if (!engine.slot(victim).device->available())
+        {
+            std::printf("  %-26s absent; skipped\n", name.c_str());
+            continue;
+        }
+
         // Record what the survivors are doing, so we can tell whether one
         // device dropping stalls the rest.
         std::vector<std::uint64_t> writesBefore;
@@ -333,6 +343,9 @@ int hotplugTest(occam::Engine& engine)
         {
             if (i == victim)
                 continue;
+            if (!engine.slot(i).device->available())
+                continue;   // already down for its own reasons; not our doing
+
             const std::uint64_t moved = engine.slot(i).writes - writesBefore[i];
             if (moved == 0)
             {
@@ -361,6 +374,22 @@ int main(int argc, char** argv)
 
     if (argc > 1 && std::string(argv[1]) == "effectstat")
         return effectStat(argc > 2 ? std::strtof(argv[2], nullptr) : 60.0f);
+
+    // A restart hands us the outgoing process id. Wait for it to exit before
+    // opening anything, so the two never contend for the same device handles.
+    for (int i = 1; i + 1 < argc; ++i)
+    {
+        if (std::string(argv[i]) != "--restart-after")
+            continue;
+        const DWORD pid = static_cast<DWORD>(std::strtoul(argv[i + 1], nullptr, 10));
+        HANDLE previous = OpenProcess(SYNCHRONIZE, FALSE, pid);
+        if (previous != nullptr)
+        {
+            WaitForSingleObject(previous, 10000);
+            CloseHandle(previous);
+        }
+        break;
+    }
 
     occam::Config config = occam::Config::defaults();
     occam::Engine engine(config);

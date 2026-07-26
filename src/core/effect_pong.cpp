@@ -1,6 +1,12 @@
 // Pong. Its own translation unit because it is the only effect with real
 // simulation state and collision handling rather than a field evaluated per
 // pixel.
+//
+// The simulation runs in "along" (paddle to paddle) and "across" axes rather
+// than x and y, so one body of code serves both orientations. The canvas is
+// 32x12, so the two axes are nothing alike -- speed and paddle size are derived
+// from the field's dimensions rather than hardcoded, or vertical play would be
+// a frantic 12-cell scramble against horizontal's leisurely 32.
 
 #include <algorithm>
 #include <cmath>
@@ -10,22 +16,24 @@
 namespace occam {
 namespace {
 
-// Field geometry, in canvas cells. The paddles sit inset from the edges so they
-// are visible rather than clipped by the first and last column.
 constexpr float kPaddleInset = 1.6f;
-constexpr float kPaddleHalfHeight = 1.6f;
-constexpr float kPaddleHalfWidth = 0.45f;
+constexpr float kPaddleThickness = 0.9f;
 constexpr float kBallRadius = 0.62f;
 
-/// Cells per second. Slow on purpose: a rally should take several seconds.
-constexpr float kBallSpeed = 6.2f;
-constexpr float kPaddleSpeed = 5.0f;
+/// Seconds for the ball to cross the field, whichever axis that is.
+///
+/// Expressing pace as a duration rather than cells-per-second is what keeps the
+/// two orientations feeling alike despite one having under half the run length.
+constexpr float kCrossSeconds = 3.3f;
 
-// Classic monochrome, but each side gets a slight tint so the two ends of the
-// desk are distinguishable and the whole thing is not pure white.
+/// Paddle length as a fraction of the across-axis. Vertical gets a little more,
+/// since its paddles span the wide axis and read as thinner.
+constexpr float kPaddleFractionHorizontal = 0.14f;
+constexpr float kPaddleFractionVertical = 0.17f;
+
 constexpr Rgb kBallColor{240, 245, 235};
-constexpr Rgb kLeftColor{120, 220, 235};
-constexpr Rgb kRightColor{255, 190, 120};
+constexpr Rgb kLowColor{120, 220, 235};
+constexpr Rgb kHighColor{255, 190, 120};
 constexpr Rgb kNetColor{40, 55, 60};
 
 unsigned nextRandom(unsigned& state)
@@ -39,8 +47,6 @@ float randomUnit(unsigned& state)
     return static_cast<float>((nextRandom(state) >> 8) & 0xFFFF) / 65535.0f;
 }
 
-/// Add light to a cell, clamping. Everything here composites additively so
-/// overlapping shapes brighten rather than replace.
 void addLight(Canvas& canvas, int x, int y, Rgb color, float intensity)
 {
     if (intensity <= 0.0f || x < 0 || y < 0
@@ -57,9 +63,9 @@ void addLight(Canvas& canvas, int x, int y, Rgb color, float intensity)
 
 /// Coverage of the span [lo, hi] over the unit cell starting at `cell`.
 ///
-/// This is the whole antialiasing story: a shape contributes to a cell in
-/// proportion to how much of it the shape covers, so a ball at x=4.3 lights
-/// cell 4 strongly and cell 5 faintly instead of snapping between them.
+/// The whole antialiasing story: a shape contributes to a cell in proportion to
+/// how much of it the shape covers, so a ball at 4.3 lights cell 4 strongly and
+/// cell 5 faintly instead of snapping between them.
 float spanCoverage(int cell, float lo, float hi)
 {
     const float left = std::max(lo, static_cast<float>(cell));
@@ -67,221 +73,223 @@ float spanCoverage(int cell, float lo, float hi)
     return std::max(0.0f, right - left);
 }
 
-/// Draw an axis-aligned rectangle with antialiased edges.
 void drawRect(Canvas& canvas, float x0, float y0, float x1, float y1,
               Rgb color, float intensity)
 {
-    const int firstX = static_cast<int>(std::floor(x0));
-    const int lastX = static_cast<int>(std::ceil(x1));
-    const int firstY = static_cast<int>(std::floor(y0));
-    const int lastY = static_cast<int>(std::ceil(y1));
-
-    for (int y = firstY; y <= lastY; ++y)
+    for (int y = static_cast<int>(std::floor(y0));
+         y <= static_cast<int>(std::ceil(y1)); ++y)
     {
         const float cy = spanCoverage(y, y0, y1);
         if (cy <= 0.0f)
             continue;
-        for (int x = firstX; x <= lastX; ++x)
+        for (int x = static_cast<int>(std::floor(x0));
+             x <= static_cast<int>(std::ceil(x1)); ++x)
             addLight(canvas, x, y, color, cy * spanCoverage(x, x0, x1) * intensity);
     }
 }
 
-/// Draw a soft round ball. Sampled rather than analytic: exact circle-cell
-/// coverage is fiddly and this is two pixels wide.
-void drawBall(Canvas& canvas, float cx, float cy, float radius, Rgb color)
+void drawBall(Canvas& canvas, float cx, float cy, Rgb color)
 {
-    const int first = static_cast<int>(std::floor(cx - radius - 1.0f));
-    const int last = static_cast<int>(std::ceil(cx + radius + 1.0f));
-    const int firstY = static_cast<int>(std::floor(cy - radius - 1.0f));
-    const int lastY = static_cast<int>(std::ceil(cy + radius + 1.0f));
-
-    for (int y = firstY; y <= lastY; ++y)
+    for (int y = static_cast<int>(std::floor(cy - kBallRadius - 1.0f));
+         y <= static_cast<int>(std::ceil(cy + kBallRadius + 1.0f)); ++y)
     {
-        for (int x = first; x <= last; ++x)
+        for (int x = static_cast<int>(std::floor(cx - kBallRadius - 1.0f));
+             x <= static_cast<int>(std::ceil(cx + kBallRadius + 1.0f)); ++x)
         {
-            // Distance from the cell centre, softened across one cell so the
-            // ball has a lit core and a faint rim.
             const float dx = (static_cast<float>(x) + 0.5f) - cx;
             const float dy = (static_cast<float>(y) + 0.5f) - cy;
             const float d = std::sqrt(dx * dx + dy * dy);
-            const float coverage = std::clamp((radius + 0.5f - d) / 1.0f, 0.0f, 1.0f);
-            addLight(canvas, x, y, color, coverage);
+            addLight(canvas, x, y, color,
+                     std::clamp(kBallRadius + 0.5f - d, 0.0f, 1.0f));
         }
     }
 }
 
 }  // namespace
 
-PongEffect::PongEffect()
+PongEffect::PongEffect(Orientation orientation)
+    : orientation_(orientation)
 {
     serve(true);
 }
 
-void PongEffect::serve(bool towardRight)
+void PongEffect::serve(bool towardHigh)
 {
-    ballX_ = 0.5f;
-    ballY_ = 0.35f + 0.3f * randomUnit(seed_);
+    ballAlong_ = 0.5f;
+    ballAcross_ = 0.35f + 0.3f * randomUnit(seed_);
 
-    // Keep the vertical component modest so rallies stay long and legible
-    // rather than pinballing off the top and bottom.
+    // Keep the across component modest so rallies stay long and legible rather
+    // than pinballing off the side walls.
     const float angle = (randomUnit(seed_) - 0.5f) * 0.9f;
-    velX_ = towardRight ? 1.0f : -1.0f;
-    velY_ = angle;
+    velAlong_ = towardHigh ? 1.0f : -1.0f;
+    velAcross_ = angle;
 
-    const float length = std::sqrt(velX_ * velX_ + velY_ * velY_);
-    velX_ /= length;
-    velY_ /= length;
+    const float length = std::sqrt(velAlong_ * velAlong_ + velAcross_ * velAcross_);
+    velAlong_ /= length;
+    velAcross_ /= length;
 
-    // Fresh aim error each rally: sometimes a paddle is simply going to miss.
-    leftError_ = (randomUnit(seed_) - 0.5f) * 2.4f;
-    rightError_ = (randomUnit(seed_) - 0.5f) * 2.4f;
+    // Fresh aim error each rally: sometimes a paddle is simply going to miss,
+    // and a rally that never ends has no events in it.
+    lowError_ = (randomUnit(seed_) - 0.5f) * 2.4f;
+    highError_ = (randomUnit(seed_) - 0.5f) * 2.4f;
 }
 
-void PongEffect::step(float dt, float width, float height)
+void PongEffect::step(float dt, float along, float across)
 {
-    flashLeft_ = std::max(0.0f, flashLeft_ - dt * 2.0f);
-    flashRight_ = std::max(0.0f, flashRight_ - dt * 2.0f);
+    flashLow_ = std::max(0.0f, flashLow_ - dt * 2.0f);
+    flashHigh_ = std::max(0.0f, flashHigh_ - dt * 2.0f);
 
-    float x = ballX_ * width;
-    float y = ballY_ * height;
-    x += velX_ * kBallSpeed * dt;
-    y += velY_ * kBallSpeed * dt;
+    const float speed = along / kCrossSeconds;
+    const float paddleHalf = across
+        * (orientation_ == Orientation::Vertical ? kPaddleFractionVertical
+                                                 : kPaddleFractionHorizontal);
 
-    // Walls.
-    if (y < kBallRadius)
+    float a = ballAlong_ * along + velAlong_ * speed * dt;
+    float c = ballAcross_ * across + velAcross_ * speed * dt;
+
+    // Side walls.
+    if (c < kBallRadius)
     {
-        y = kBallRadius;
-        velY_ = std::fabs(velY_);
+        c = kBallRadius;
+        velAcross_ = std::fabs(velAcross_);
     }
-    else if (y > height - kBallRadius)
+    else if (c > across - kBallRadius)
     {
-        y = height - kBallRadius;
-        velY_ = -std::fabs(velY_);
+        c = across - kBallRadius;
+        velAcross_ = -std::fabs(velAcross_);
     }
 
-    const float leftX = kPaddleInset;
-    const float rightX = width - kPaddleInset;
-    const float leftY = leftPaddle_ * height;
-    const float rightY = rightPaddle_ * height;
+    const float lowA = kPaddleInset;
+    const float highA = along - kPaddleInset;
+    const float lowC = lowPaddle_ * across;
+    const float highC = highPaddle_ * across;
 
     // Paddle collisions. Contact point steers the bounce, as in the original:
-    // hitting the end of a paddle sends the ball off at a sharper angle.
-    if (velX_ < 0.0f && x - kBallRadius <= leftX + kPaddleHalfWidth
-        && x > leftX - 1.0f)
+    // catching the ball on the end of a paddle sends it off at a sharper angle.
+    if (velAlong_ < 0.0f && a - kBallRadius <= lowA + kPaddleThickness * 0.5f
+        && a > lowA - 1.0f
+        && std::fabs(c - lowC) <= paddleHalf + kBallRadius)
     {
-        if (std::fabs(y - leftY) <= kPaddleHalfHeight + kBallRadius)
-        {
-            x = leftX + kPaddleHalfWidth + kBallRadius;
-            velX_ = std::fabs(velX_);
-            velY_ += (y - leftY) / kPaddleHalfHeight * 0.35f;
-        }
+        a = lowA + kPaddleThickness * 0.5f + kBallRadius;
+        velAlong_ = std::fabs(velAlong_);
+        velAcross_ += (c - lowC) / paddleHalf * 0.35f;
     }
-    else if (velX_ > 0.0f && x + kBallRadius >= rightX - kPaddleHalfWidth
-             && x < rightX + 1.0f)
+    else if (velAlong_ > 0.0f && a + kBallRadius >= highA - kPaddleThickness * 0.5f
+             && a < highA + 1.0f
+             && std::fabs(c - highC) <= paddleHalf + kBallRadius)
     {
-        if (std::fabs(y - rightY) <= kPaddleHalfHeight + kBallRadius)
-        {
-            x = rightX - kPaddleHalfWidth - kBallRadius;
-            velX_ = -std::fabs(velX_);
-            velY_ += (y - rightY) / kPaddleHalfHeight * 0.35f;
-        }
+        a = highA - kPaddleThickness * 0.5f - kBallRadius;
+        velAlong_ = -std::fabs(velAlong_);
+        velAcross_ += (c - highC) / paddleHalf * 0.35f;
     }
 
-    const float length = std::sqrt(velX_ * velX_ + velY_ * velY_);
-    velX_ /= length;
-    velY_ /= length;
+    const float length = std::sqrt(velAlong_ * velAlong_ + velAcross_ * velAcross_);
+    velAlong_ /= length;
+    velAcross_ /= length;
 
-    // Scoring: flash the side that conceded, then serve toward them.
-    if (x < -1.0f)
+    if (a < -1.0f)
     {
-        flashLeft_ = 1.0f;
+        flashLow_ = 1.0f;
         serve(false);
         return;
     }
-    if (x > width + 1.0f)
+    if (a > along + 1.0f)
     {
-        flashRight_ = 1.0f;
+        flashHigh_ = 1.0f;
         serve(true);
         return;
     }
 
-    ballX_ = x / width;
-    ballY_ = y / height;
+    ballAlong_ = a / along;
+    ballAcross_ = c / across;
 
-    // Paddles chase the ball, but only the one it is heading toward bothers;
-    // the other drifts back to the middle. Each carries a per-rally aim error,
-    // which is what makes points happen at all.
+    // Only the paddle the ball is heading toward bothers to chase; the other
+    // drifts back to the middle.
     const auto chase = [&](float& paddle, bool active, float error) {
         const float target = active
-            ? std::clamp((ballY_ * height + error) / height, 0.0f, 1.0f)
+            ? std::clamp((ballAcross_ * across + error) / across, 0.0f, 1.0f)
             : 0.5f;
-        const float maxStep = kPaddleSpeed * dt / height;
-        const float delta = std::clamp(target - paddle, -maxStep, maxStep);
-        paddle = std::clamp(paddle + delta, kPaddleHalfHeight / height,
-                            1.0f - kPaddleHalfHeight / height);
+        const float maxStep = (across / kCrossSeconds) * 0.85f * dt / across;
+        paddle = std::clamp(paddle + std::clamp(target - paddle, -maxStep, maxStep),
+                            paddleHalf / across, 1.0f - paddleHalf / across);
     };
-    chase(leftPaddle_, velX_ < 0.0f, leftError_);
-    chase(rightPaddle_, velX_ > 0.0f, rightError_);
+    chase(lowPaddle_, velAlong_ < 0.0f, lowError_);
+    chase(highPaddle_, velAlong_ > 0.0f, highError_);
 }
 
 void PongEffect::render(Canvas& canvas, float t, float dt)
 {
     (void)t;
 
+    const bool vertical = orientation_ == Orientation::Vertical;
     const float width = static_cast<float>(canvas.width());
     const float height = static_cast<float>(canvas.height());
+    const float along = vertical ? height : width;
+    const float across = vertical ? width : height;
 
-    // Fixed substeps: collision against thin paddles is unreliable if a single
-    // frame can carry the ball past one, and dt varies with the tick rate.
+    // Fixed substeps: a thin paddle is easy to tunnel through when a single
+    // frame can carry the ball past it, and dt varies with the tick rate.
     float remaining = std::min(dt, 0.25f);
     while (remaining > 0.0f)
     {
         const float slice = std::min(remaining, 1.0f / 120.0f);
-        step(slice, width, height);
+        step(slice, along, across);
         remaining -= slice;
     }
 
     canvas.clear(Texel{0.008f, 0.012f, 0.014f, 1.0f});
 
-    // Centre net: dashed, dim, and static -- it frames the field without
-    // competing with the ball for attention.
-    const float netX = width * 0.5f - 0.5f;
-    for (int y = 0; y < static_cast<int>(height); ++y)
-        if ((y & 1) == 0)
-            drawRect(canvas, netX, static_cast<float>(y) + 0.15f,
-                     netX + 1.0f, static_cast<float>(y) + 0.85f, kNetColor, 1.0f);
+    const float paddleHalf = across * (vertical ? kPaddleFractionVertical
+                                                : kPaddleFractionHorizontal);
 
-    const float leftY = leftPaddle_ * height;
-    const float rightY = rightPaddle_ * height;
+    // Map along/across back to x/y only here, at draw time.
+    const auto rect = [&](float a0, float c0, float a1, float c1,
+                          Rgb color, float intensity) {
+        if (vertical)
+            drawRect(canvas, c0, a0, c1, a1, color, intensity);
+        else
+            drawRect(canvas, a0, c0, a1, c1, color, intensity);
+    };
 
-    drawRect(canvas, kPaddleInset - kPaddleHalfWidth, leftY - kPaddleHalfHeight,
-             kPaddleInset + kPaddleHalfWidth, leftY + kPaddleHalfHeight,
-             kLeftColor, 0.85f);
-    drawRect(canvas, width - kPaddleInset - kPaddleHalfWidth,
-             rightY - kPaddleHalfHeight,
-             width - kPaddleInset + kPaddleHalfWidth,
-             rightY + kPaddleHalfHeight, kRightColor, 0.85f);
+    // Centre net: dashed, dim, static. It frames the field without competing
+    // with the ball for attention.
+    const float netA = along * 0.5f - 0.5f;
+    for (int i = 0; i < static_cast<int>(across); ++i)
+        if ((i & 1) == 0)
+            rect(netA, static_cast<float>(i) + 0.15f,
+                 netA + 1.0f, static_cast<float>(i) + 0.85f, kNetColor, 1.0f);
 
-    drawBall(canvas, ballX_ * width, ballY_ * height, kBallRadius, kBallColor);
+    rect(kPaddleInset - kPaddleThickness * 0.5f, lowPaddle_ * across - paddleHalf,
+         kPaddleInset + kPaddleThickness * 0.5f, lowPaddle_ * across + paddleHalf,
+         kLowColor, 0.85f);
+    rect(along - kPaddleInset - kPaddleThickness * 0.5f,
+         highPaddle_ * across - paddleHalf,
+         along - kPaddleInset + kPaddleThickness * 0.5f,
+         highPaddle_ * across + paddleHalf, kHighColor, 0.85f);
 
-    // A conceded point washes that end of the field briefly. This is the only
-    // moment the effect raises its voice, which is what makes it register.
-    const auto flash = [&](float amount, Rgb color, bool leftSide) {
+    const float ballA = ballAlong_ * along;
+    const float ballC = ballAcross_ * across;
+    drawBall(canvas, vertical ? ballC : ballA, vertical ? ballA : ballC, kBallColor);
+
+    // A conceded point washes that end of the field briefly -- the only moment
+    // the effect raises its voice, which is what makes it register.
+    const auto flash = [&](float amount, Rgb color, bool lowEnd) {
         if (amount <= 0.0f)
             return;
         for (int y = 0; y < static_cast<int>(height); ++y)
         {
             for (int x = 0; x < static_cast<int>(width); ++x)
             {
-                const float edge = leftSide
-                    ? 1.0f - static_cast<float>(x) / width
+                const float position = vertical
+                    ? static_cast<float>(y) / height
                     : static_cast<float>(x) / width;
+                const float edge = lowEnd ? 1.0f - position : position;
                 addLight(canvas, x, y, color, amount * edge * edge * 0.35f);
             }
         }
     };
-    flash(flashLeft_, kLeftColor, true);
-    flash(flashRight_, kRightColor, false);
+    flash(flashLow_, kLowColor, true);
+    flash(flashHigh_, kHighColor, false);
 }
 
 }  // namespace occam

@@ -28,6 +28,11 @@ const std::vector<Profile>& profiles()
         {"vaporwave", "Vaporwave",      make<VaporwaveEffect>()},
         {"fire",      "Fire",           make<FireEffect>()},
         {"pong",      "Pong",           make<PongEffect>()},
+        {"pong_v",    "Pong (vertical)",
+         [] {
+             return std::unique_ptr<IEffect>(std::make_unique<PongEffect>(
+                 PongEffect::Orientation::Vertical));
+         }},
     };
     return list;
 }

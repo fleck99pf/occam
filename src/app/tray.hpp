@@ -45,6 +45,10 @@ private:
 
     void showMenu();
     void selectProfile(std::size_t index);
+
+    /// Relaunch and exit. The replacement waits for this process to die before
+    /// touching any devices, so the two never contend for the same handles.
+    void restartSelf();
     void updateIcon();
     void buildSwatches();
     void onDeviceChange();

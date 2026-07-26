@@ -344,12 +344,36 @@ private:
 class PongEffect final : public IEffect
 {
 public:
-    PongEffect();
+    /// Which way the ball travels between the paddles.
+    ///
+    /// Vertical is not merely rotated: the canvas is 32x12, so the two axes are
+    /// nothing alike. Travelling vertically crosses from the soundbar down to
+    /// the keyboard's near row, which makes the two devices one playfield --
+    /// but with only 12 cells of run, so speed and paddle size are derived from
+    /// the field rather than hardcoded.
+    enum class Orientation
+    {
+        Horizontal,
+        Vertical,
+    };
 
-    const char* name() const override { return "pong"; }
+    explicit PongEffect(Orientation orientation = Orientation::Horizontal);
+
+    const char* name() const override
+    {
+        return orientation_ == Orientation::Vertical ? "pong_vertical" : "pong";
+    }
+
     void render(Canvas& canvas, float t, float dt) override;
     int preferredTickHz() const override { return 40; }
-    Rgb accent() const override { return Rgb{235, 240, 230}; }
+
+    Rgb accent() const override
+    {
+        // Both Pongs are near-white, but the vertical one leans cool so the two
+        // are still separable in the menu.
+        return orientation_ == Orientation::Vertical ? Rgb{190, 225, 245}
+                                                     : Rgb{235, 240, 230};
+    }
 
     Reaction reaction() const override
     {
@@ -364,24 +388,29 @@ public:
     }
 
 private:
-    void serve(bool towardRight);
-    void step(float dt, float width, float height);
+    void serve(bool towardHigh);
+    void step(float dt, float along, float across);
 
-    float ballX_ = 0.5f;
-    float ballY_ = 0.5f;
-    float velX_ = 0.0f;
-    float velY_ = 0.0f;
+    Orientation orientation_ = Orientation::Horizontal;
 
-    float leftPaddle_ = 0.5f;
-    float rightPaddle_ = 0.5f;
+    // Position and velocity in "along" (paddle-to-paddle) and "across" axes, so
+    // one simulation serves both orientations. Mapping to x/y happens only when
+    // drawing.
+    float ballAlong_ = 0.5f;
+    float ballAcross_ = 0.5f;
+    float velAlong_ = 0.0f;
+    float velAcross_ = 0.0f;
+
+    float lowPaddle_ = 0.5f;
+    float highPaddle_ = 0.5f;
 
     /// Aim error per rally, so the opponents miss occasionally instead of
     /// rallying forever. A game that never scores has no events in it.
-    float leftError_ = 0.0f;
-    float rightError_ = 0.0f;
+    float lowError_ = 0.0f;
+    float highError_ = 0.0f;
 
-    float flashLeft_ = 0.0f;
-    float flashRight_ = 0.0f;
+    float flashLow_ = 0.0f;
+    float flashHigh_ = 0.0f;
     unsigned seed_ = 0x504F4E47u;
 };
 
