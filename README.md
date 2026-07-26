@@ -74,6 +74,34 @@ python -m orgb_probe list --modes
 It exits non-zero if either target device is missing or lacks a Direct mode, so
 it doubles as a pre-flight check for Phase 2.
 
+## Installing
+
+Requires an elevated prompt:
+
+```
+scripts\build.cmd Release
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+```
+
+That copies the binary to `%PROGRAMFILES%\occam`, seeds a config at
+`%PROGRAMDATA%\occam\config.json` if none exists, and registers a Scheduled Task
+that starts it at logon **with highest privileges**.
+
+The elevation is load-bearing rather than cosmetic: recovering the keyboard and
+mouse after a KVM switch or a resume from sleep requires restarting the OpenRGB
+service, and a Scheduled Task grants the rights to do that at logon without a UAC
+prompt. Run unelevated and occam still works, but reports
+`OpenRGB service restart on hotplug: UNAVAILABLE` and cannot recover those two
+devices when OpenRGB loses them.
+
+```
+schtasks /end /tn occam      # stop
+schtasks /run /tn occam      # start
+powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1
+```
+
+Uninstall keeps config and saved state unless given `-Purge`.
+
 ## Status
 
 - **Phase 0 — scaffolding:** done. OpenRGB is installed as a service and confirmed
@@ -83,11 +111,29 @@ it doubles as a pre-flight check for Phase 2.
   `MI_04`, two rows of 15 RGB LEDs. Confirmed by writing a colour and watching
   the device change. Note it powers off and leaves the USB bus when idle, so it
   must be awake to work on.
-- **Phases 2-5:** not started. Phase 2 (controller core) is next.
+- **Phase 2 — controller core: done.** Ten profiles, tray with profile switching
+  and persistence, keypress reactivity via Raw Input, a measured 60 Hz with a
+  genuinely idle static path (0.00% of a core on Off).
+- **Phase 3 — hotplug: done.** Reconnect backoff, `WM_DEVICECHANGE`,
+  sleep/resume recovery, and an OpenRGB service restart for the one failure mode
+  that cannot be fixed from our side — see below.
+- **Phase 4 — packaging: done.** See Installing above.
+- **Phase 5 — cancelled.** Game takeover is out of scope.
 
-Synapse is now safe to uninstall — and is in fact required to go before Phase 2
-can drive the Leviathan, since it overwrites the device every five seconds and
-has no idle configuration.
+Razer software is fully uninstalled. Its settings survive on the devices
+themselves; see [docs/device-settings-backup.md](docs/device-settings-backup.md).
+
+### Why the elevation is necessary
+
+OpenRGB opens device handles when it first detects hardware and never
+re-detects. After a KVM switch or a resume it still lists the keyboard at the
+same index and location, accepts writes, and lights nothing — and a stale
+controller is indistinguishable from a healthy one through its SDK, so this can
+be pre-empted but never detected. Restarting the service is the only reliable
+recovery, which is why the Scheduled Task runs elevated.
+
+Do not attempt to fix it with `REQUEST_RESCAN_DEVICES`: that packet kills the
+service outright.
 
 Findings so far are in [docs/environment.md](docs/environment.md) and
 [docs/razer-protocol.md](docs/razer-protocol.md).

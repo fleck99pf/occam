@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "core/canvas.hpp"
 #include "core/engine.hpp"
@@ -404,11 +405,53 @@ int main(int argc, char** argv)
 
     std::printf("%s %s\n\n", occam::kProjectName, occam::kVersion);
 
-    if (argc > 2 && std::string(argv[1]) == "preview")
-        return previewEffect(argv[2], argc > 3 ? std::strtof(argv[3], nullptr) : 6.0f);
+    // Scan for a subcommand anywhere, and reject anything unrecognised.
+    //
+    // Previously the mode had to be argv[1] and anything else fell through to
+    // launching the tray, so a typo or a misplaced flag started a background app
+    // instead of reporting a mistake -- which looks exactly like a hang.
+    std::string command;
+    std::vector<std::string> positional;
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string arg = argv[i];
+        if (arg.rfind("--", 0) == 0)
+        {
+            ++i;  // every flag we take has a value
+            continue;
+        }
+        if (command.empty())
+            command = arg;
+        else
+            positional.push_back(arg);
+    }
 
-    if (argc > 1 && std::string(argv[1]) == "effectstat")
-        return effectStat(argc > 2 ? std::strtof(argv[2], nullptr) : 60.0f);
+    const auto number = [&positional](std::size_t index, float fallback) {
+        return index < positional.size()
+            ? std::strtof(positional[index].c_str(), nullptr) : fallback;
+    };
+
+    if (command == "preview")
+    {
+        if (positional.empty())
+        {
+            std::printf("usage: occam preview <profile> [seconds]\n");
+            return 2;
+        }
+        return previewEffect(positional[0].c_str(), number(1, 6.0f));
+    }
+    if (command == "effectstat")
+        return effectStat(number(0, 60.0f));
+
+    const bool knownCommand = command.empty() || command == "selftest"
+                           || command == "keytest" || command == "hotplugtest";
+    if (!knownCommand)
+    {
+        std::printf("unknown command '%s'\n", command.c_str());
+        std::printf("usage: occam [selftest|keytest|hotplugtest|effectstat|preview]\n");
+        std::printf("            [--profile <id>] [--config <path>]\n");
+        return 2;
+    }
 
     // A restart hands us the outgoing process id. Wait for it to exit before
     // opening anything, so the two never contend for the same device handles.
@@ -426,7 +469,30 @@ int main(int argc, char** argv)
         break;
     }
 
-    occam::Config config = occam::Config::defaults();
+    // Load the config file. Missing is fine -- a fresh install has none -- but a
+    // malformed one is reported rather than silently ignored, since silently
+    // running on defaults is exactly how a typo goes unnoticed for weeks.
+    std::string configPath = occam::defaultConfigPath();
+    for (int i = 1; i + 1 < argc; ++i)
+        if (std::string(argv[i]) == "--config")
+            configPath = argv[i + 1];
+
+    occam::Config config;
+    std::string configError;
+    bool usedDefaults = false;
+    if (!occam::loadConfig(configPath, config, configError, &usedDefaults))
+    {
+        std::printf("config error: %s\n", configError.c_str());
+        std::printf("continuing on defaults\n");
+        config = occam::Config::defaults();
+    }
+    else
+    {
+        std::printf("config: %s\n",
+                    usedDefaults ? "using built-in defaults (no file)"
+                                 : configPath.c_str());
+    }
+
     occam::Engine engine(config);
     occam::openrgb::Client client;
     attachDevices(engine, client);
@@ -437,21 +503,21 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    if (argc > 1 && std::string(argv[1]) == "selftest")
+    if (command == "selftest")
     {
         const int result = selfTest(engine);
         engine.shutdown();
         return result;
     }
 
-    if (argc > 1 && std::string(argv[1]) == "hotplugtest")
+    if (command == "hotplugtest")
     {
         const int result = hotplugTest(engine);
         engine.shutdown();
         return result;
     }
 
-    if (argc > 1 && std::string(argv[1]) == "keytest")
+    if (command == "keytest")
     {
         const int result = keyTest(engine);
         engine.shutdown();

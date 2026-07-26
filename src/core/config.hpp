@@ -61,6 +61,14 @@ struct Config
     static Config defaults();
 };
 
+/// Default config location: %PROGRAMDATA%\occam\config.json.
+///
+/// Machine-wide rather than per-user, because the controller runs from a
+/// Scheduled Task and its settings describe the hardware on this desk rather
+/// than a person's preferences. Per-user UI state lives separately in
+/// %APPDATA% -- see AppState.
+std::string defaultConfigPath();
+
 /// Load config from `path`. On failure returns false with a reason in `error`.
 ///
 /// A missing file is not an error: it yields defaults, with `usedDefaults` set,

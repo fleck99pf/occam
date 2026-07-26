@@ -135,7 +135,13 @@ Reactivity is keypress-driven. Mouse clicks and wheel events are acceptable trig
 - Our own direct-HID devices need none of this: the soundbar re-enumerates correctly on its own, which is the argument for owning the I/O path where we can.
 - Reconnection backs off geometrically to 8s, cleared by `WM_DEVICECHANGE`, because `connect()` enumerates USB and retrying per tick is exactly the polling the efficiency guardrails forbid.
 
-**Phase 4 — packaging.** Scheduled Task install/uninstall (run-at-logon, restart-on-failure), config location under `%PROGRAMDATA%` or similar, and a documented path to remove Synapse entirely.
+**Phase 4 — packaging.** `scripts/install.ps1` and `scripts/uninstall.ps1`, both requiring elevation.
+
+- The Scheduled Task runs **at logon with highest privileges**. Not cosmetic: restarting the OpenRGB service after a KVM switch or a resume needs elevation, and a task grants it with no UAC prompt. Restart-on-failure (3 attempts, a minute apart) substitutes for the crash recovery a real service would give for free.
+- The binary is copied to `%PROGRAMFILES%\occam` rather than run from the build tree. Pointing a logon task at build output means a rebuild silently changes what starts at logon, and a failed build can leave nothing to start at all.
+- Config at `%PROGRAMDATA%\occam\config.json` — machine-wide, since it describes this desk's hardware rather than a person's preferences. Seeded on install only when absent; never overwritten. Per-user UI state (the last selected profile) stays separate at `%APPDATA%\occam\state.json`, because the app rewrites it constantly and must not clobber a hand-edited config.
+- Uninstall keeps config and state unless `-Purge` is passed. Deleting settings someone hand-edited is not an uninstaller's business by default.
+- Razer software removal is already done and recorded above; nothing further is needed for that.
 
 > **Razer software was fully uninstalled on 2026-07-25** (Synapse, Chroma, Cortex, Axon), and the resulting state is verified in `docs/environment.md`. The Basilisk kept its onboard pointer settings including the deliberate 500 Hz polling rate; device mode reset itself to normal; nothing writes to the Leviathan any more; OpenRGB is unaffected. The Ornata's control interface is **still** access-denied, confirming that restriction is Windows', not Razer's — do not go looking for a direct-HID path to the keyboard.
 

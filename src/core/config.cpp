@@ -1,5 +1,6 @@
 #include "core/config.hpp"
 
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 
@@ -149,6 +150,16 @@ bool parseConfig(const std::string& text, Config& out, std::string& error)
 
     out = std::move(config);
     return true;
+}
+
+std::string defaultConfigPath()
+{
+    // Deliberately not using the Windows headers here: config.cpp is otherwise
+    // platform-free, and the environment variable is all that is needed.
+    const char* programData = std::getenv("ProgramData");
+    if (programData == nullptr)
+        return {};
+    return std::string(programData) + "\\occam\\config.json";
 }
 
 bool loadConfig(const std::string& path, Config& out, std::string& error,
