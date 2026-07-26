@@ -1,0 +1,63 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "core/device.hpp"
+
+namespace occam {
+
+/// The Leviathan V2 Pro, driven directly over HID.
+///
+/// Protocol decoded in docs/razer-protocol.md: 64-byte Razer frames on the
+/// MI_04 collection, command class 0x0F id 0x03, two rows of 15 RGB LEDs
+/// addressed one row per frame. Unlike the keyboard and mouse this device is
+/// ours alone -- OpenRGB has no support for it.
+class LeviathanDevice final : public IRgbDevice
+{
+public:
+    static constexpr std::uint16_t kVendorId = 0x1532;
+    static constexpr std::uint16_t kProductId = 0x0548;
+    static constexpr std::size_t kRows = 2;
+    static constexpr std::size_t kColumns = 15;
+    static constexpr std::size_t kLedCount = kRows * kColumns;
+
+    /// Frame size excluding the leading HID report-id byte.
+    static constexpr std::size_t kReportSize = 64;
+
+    LeviathanDevice();
+    ~LeviathanDevice() override;
+
+    LeviathanDevice(const LeviathanDevice&) = delete;
+    LeviathanDevice& operator=(const LeviathanDevice&) = delete;
+
+    const std::string& id() const override { return id_; }
+    const std::string& name() const override { return name_; }
+    std::size_t ledCount() const override { return kLedCount; }
+    Layout layout() const override { return Layout::Strip; }
+
+    bool available() const override { return handle_ != nullptr; }
+    bool connect() override;
+    void disconnect() override;
+    bool present(std::span<const Rgb> colors) override;
+
+    /// Hand the soundbar back to its own spectrum-cycle animation.
+    void releaseToHardware() override;
+
+private:
+    bool writeFrame(const std::uint8_t* frame, std::size_t size);
+    bool sendRow(std::size_t row, std::span<const Rgb> colors);
+
+    std::string id_ = "leviathan_pro";
+    std::string name_ = "Razer Leviathan V2 Pro";
+    void* handle_ = nullptr;
+    std::uint8_t transactionId_ = 0x1F;
+
+    /// Reused across frames; the animation hot path must not allocate
+    /// (CLAUDE.md, Efficiency guardrails).
+    std::array<std::uint8_t, kReportSize + 1> buffer_{};
+};
+
+}  // namespace occam

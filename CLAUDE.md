@@ -83,7 +83,46 @@ The Leviathan is not on the KVM, but **it is not always connected either**: obse
 - Validate by replaying the isolated payload against the real device, independent of Synapse.
 - Findings are documented in `docs/razer-protocol.md` and `docs/environment.md`.
 
-**Phase 2 — controller core.** Device abstraction interface (`IRgbDevice` or similar) with two implementations: OpenRGB-backed (keyboard/mouse) and direct-HID (Leviathan). One ambient animation (breathing or wave) driving all `ambient`-participating devices in sync, plus one reactive effect (simple flash-on-input is fine to start) respecting per-device `reactive` participation. Nail down the config schema for per-device participation here — it's a foundational piece, not a later polish pass.
+**Phase 2 — controller core.** Device abstraction (`IRgbDevice`) with two implementations: OpenRGB-backed (keyboard/mouse) and direct-HID (Leviathan). Ambient animation driving all `ambient`-participating devices in sync, plus reactive effects respecting per-device `reactive` participation. The config schema is a foundational piece here, not a later polish pass. Design decided 2026-07-25 — see "Phase 2 design" below.
+
+## Phase 2 design
+
+**Interaction: tray-resident.** The app lives in the system tray; right-click gives a menu to switch the active profile. This is not just UI convenience — a tray icon needs a hidden window and a message loop, and `WM_DEVICECHANGE` hotplug (Phase 3) needs exactly the same thing, so one hidden window serves both. Message pump on the main thread; the animation tick runs on its own thread, because `WM_TIMER`'s ~15ms resolution cannot hold a steady 60fps.
+
+**Input: Raw Input, never a global hook.** Use `RegisterRawInputDevices` with `RIDEV_INPUTSINK` to observe keypresses without focus. Do *not* use `WH_KEYBOARD_LL`: a low-level hook sits in the input path, can add latency if it stalls, and reads as a keylogger to antivirus heuristics — unacceptable for a process that runs at logon forever. We need only "which physical key, when", to map to an LED position. Never map to characters, never retain anything. The raw-input handler must not block; it posts to a queue the render thread drains.
+
+**The desk is one canvas.** The soundbar sits directly behind the keyboard, so the two form a single field with the bar as sky and the keyboard as ground:
+
+| Device | LEDs | Canvas region | Character |
+|---|---|---|---|
+| Leviathan | 2 x 15 | `y 0.00 - 0.25` | sky/horizon, diffuse (reflects off a black surface) |
+| Ornata | 6 x 22 | `y 0.35 - 1.00` | ground, crisp per-key pixels |
+| Basilisk | 11 scattered | unpositioned | samples the field for overall tint; sparkle only |
+
+Effects render into one low-res canvas; each device samples it at its own LED coordinates. That shared field is what makes three devices read as one system. The bar being soft while the keyboard is crisp is a feature — sky *should* be diffuse.
+
+The mouse gets no spatial pretence and no multi-pixel effects: its LEDs are physically scattered. It takes an overall tint plus optional starlight/sparkle, and essentially no reactivity.
+
+**Layers and blending.** Ambient renders the base layer; reactive composites on top. Every layer has a blend mode, with `Overwrite` as one of them rather than the only behaviour. This is also the machinery the Phase 5 game-takeover needs, so it is built now while it is cheap.
+
+**Effects are code, profiles are data.** A profile is a config entry naming an effect plus a palette and parameters, so colours and speeds retune without a rebuild (per "Config/animation profiles as data"). Effect *logic* — Game of Life rules, fire propagation — stays in C++ where it belongs. One effect can back several profiles via palette swaps.
+
+**Design intent: interesting, not distracting.** This is a work machine. Ambient motion should be slow and peripheral; nothing should pull the eye during focused work.
+
+**The profiles:**
+
+0. **Off** — every LED black, no reactivity at all. Not "hand back to the device", which would leave it spectrum-cycling: we keep control and hold it dark. This is also the cleanest exercise of the idle path — a static all-black frame should be written once and then *nothing* until the profile changes, which is exactly the "near-zero when static" target. If Off ever shows measurable CPU, the frame-skipping logic is broken.
+1. **Focus** — near-static. One dim colour, very slow shallow breath (a few percent, ~30s period). Pressed key lights and fades over ~250ms; no ripple, no neighbours. Bar and mouse static.
+2. **Vaporwave** — soundbar is the sunset (magenta-to-cyan gradient, slow-drifting sun); keyboard is the perspective grid, horizon at the top row, lines converging and scrolling toward the user. Cyan keypress ripples over magenta — the one profile where a wide ripple belongs.
+3. **Circuit traces** — dim static cyan PCB-trace pattern with occasional bright pulses travelling the paths. Static base, sparse motion, low distraction.
+4. **Game of Life** — 6x22 is a good size for it, not a compromise. **Keypresses seed live cells**, so typing feeds a background simulation; interaction and art are the same thing rather than a flash bolted on. Settles into still lifes and blinkers when idle.
+5. **Plasma** — demoscene sine field. Smooth, resolution-independent, nearly free, palette-mapped so one effect yields several looks.
+6. **Fire** — rises from the keyboard's bottom row with the soundbar as smoke/glow above. Soft, so it reads well at low resolution. Warm and fairly active.
+7. **Metaballs** — two or three blobs drifting and merging, lava-lamp style. Very readable at low density.
+
+Reactivity is keypress-driven. Mouse clicks and wheel events are acceptable triggers for profiles that want a global reaction. No time-of-day or automatic profile switching — switching is manual, via the tray.
+
+**Later, not now:** low-res GIFs as an effect source are viable (decode offline to a frame array, ship as data) and should wait until the canvas and effect framework exist, at which point it is an addition rather than a design question.
 
 **Phase 3 — hotplug hardening.** Simulate KVM switching (physically or via `devcon`/Device Manager disable-enable) and confirm clean recovery for keyboard and mouse.
 
