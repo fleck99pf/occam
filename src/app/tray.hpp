@@ -57,6 +57,8 @@ private:
     std::vector<void*> swatches_;
     void* singleInstanceMutex_ = nullptr;
     bool iconAdded_ = false;
+    bool traceInput_ = false;
+    unsigned long long keysSeen_ = 0;
 
     Engine* engine_ = nullptr;
     std::thread engineThread_;

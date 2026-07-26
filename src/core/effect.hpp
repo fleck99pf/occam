@@ -102,15 +102,20 @@ public:
     int preferredTickHz() const override { return 10; }
     Rgb accent() const override { return Rgb{90, 130, 200}; }
 
-    /// Only the key you pressed, gone in a quarter second. No ripple, no
-    /// neighbours -- the whole point of this profile is not being noticed.
+    /// The key you pressed, gone in a third of a second. No ripple and no
+    /// travelling wave -- but it does have to be *visible*.
+    ///
+    /// The first attempt used a 0.035 radius, which on a 32-wide canvas is
+    /// about one cell: at the keyboard's sampling density that lit roughly one
+    /// key at low contrast, which read as nothing happening. "Understated" has
+    /// to stay above the threshold of being noticed at all.
     Reaction reaction() const override
     {
         Reaction r;
         r.enabled = true;
-        r.color = Rgb{180, 215, 255};
-        r.radius = 0.035f;
-        r.duration = 0.25f;
+        r.color = Rgb{210, 235, 255};
+        r.radius = 0.075f;
+        r.duration = 0.35f;
         r.expand = 0.0f;
         r.blend = BlendMode::Add;
         return r;

@@ -5,6 +5,8 @@
 #include <shellapi.h>
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 namespace occam {
@@ -290,7 +292,20 @@ bool TrayApp::initialise(Engine& engine, const std::string& startProfile)
     rid.usUsage = 0x06;      // keyboard
     rid.dwFlags = RIDEV_INPUTSINK;
     rid.hwndTarget = static_cast<HWND>(hwnd_);
-    RegisterRawInputDevices(&rid, 1, sizeof(rid));
+    if (!RegisterRawInputDevices(&rid, 1, sizeof(rid)))
+    {
+        // Not fatal: ambient effects still run, only reactivity is lost. Say so
+        // rather than leaving the user wondering why nothing responds.
+        std::printf("warning: could not register for raw keyboard input "
+                    "(error %lu); reactivity disabled\n", GetLastError());
+    }
+
+    // OCCAM_DEBUG_INPUT=1 traces keypresses reaching the engine, which is how
+    // "is it broken or just subtle?" gets answered without guessing.
+    size_t len = 0;
+    char value[8] = {};
+    traceInput_ = getenv_s(&len, value, sizeof(value), "OCCAM_DEBUG_INPUT") == 0
+                  && len > 1 && value[0] == '1';
 
     activeProfile_ = profileIndex(startProfile.c_str());
     pendingProfile_.store(activeProfile_);
@@ -459,8 +474,19 @@ long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
             // retained -- we want "a key here, now", nothing more.
             if (engine_ != nullptr)
                 engine_->postKey(raw.data.keyboard.VKey);
+
+            if (traceInput_)
+            {
+                // A count, never identity. This answers "are keypresses
+                // reaching the engine at all" without recording what was typed.
+                std::printf("[input] keypress reached the engine (%llu total)\n",
+                            static_cast<unsigned long long>(++keysSeen_));
+                std::fflush(stdout);
+            }
         }
-        return 0;
+        // WM_INPUT must reach DefWindowProc so the system can clean up the
+        // buffered input, even though we have already consumed it.
+        break;
     }
 
     case WM_CLOSE:
