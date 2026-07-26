@@ -472,8 +472,30 @@ long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
             // Key-down only. The virtual-key code becomes a canvas coordinate
             // immediately and is never recorded, mapped to a character, or
             // retained -- we want "a key here, now", nothing more.
+            // Raw Input reports the *generic* VK_SHIFT / VK_CONTROL / VK_MENU
+            // rather than the left/right variants, so a bare lookup misses
+            // every modifier. Resolve the side from the scan code and the E0
+            // extended flag, which is the only way to tell them apart here.
+            USHORT vkey = raw.data.keyboard.VKey;
+            const bool extended = (raw.data.keyboard.Flags & RI_KEY_E0) != 0;
+            switch (vkey)
+            {
+            case VK_SHIFT:
+                vkey = static_cast<USHORT>(MapVirtualKeyW(
+                    raw.data.keyboard.MakeCode, MAPVK_VSC_TO_VK_EX));
+                break;
+            case VK_CONTROL:
+                vkey = extended ? VK_RCONTROL : VK_LCONTROL;
+                break;
+            case VK_MENU:
+                vkey = extended ? VK_RMENU : VK_LMENU;
+                break;
+            default:
+                break;
+            }
+
             if (engine_ != nullptr)
-                engine_->postKey(raw.data.keyboard.VKey);
+                engine_->postKey(vkey);
 
             if (traceInput_)
             {

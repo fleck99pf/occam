@@ -59,17 +59,35 @@ public:
 
     /// How this effect responds to a keypress.
     ///
-    /// One mechanism covers every profile's reactivity: Focus wants a tiny
-    /// radius and a fast fade so only the struck key lights, Vaporwave wants a
-    /// wide slow ripple. Same code, different numbers -- which is the point of
-    /// effects being code and profiles being parameters.
+    /// One mechanism covers every profile's reactivity -- same code, different
+    /// numbers, which is the point of effects being code and profiles being
+    /// parameters. Reactions span a spectrum:
+    ///
+    ///   glow    `expand = 0`  a soft radial falloff centred on the key. Even
+    ///                         the most restrained profile wants a little of
+    ///                         this -- a single hard-edged pixel reads as a
+    ///                         glitch rather than a response.
+    ///   ripple  `expand = 1`  a wavefront travelling outward, `thickness`
+    ///                         wide. A `radius` beyond ~1.2 reaches the canvas
+    ///                         corners, giving a full-desk ripple.
     struct Reaction
     {
         bool enabled = false;
         Rgb color{255, 255, 255};
-        float radius = 0.04f;      ///< Final radius, in canvas units.
-        float duration = 0.25f;    ///< Seconds from strike to fully faded.
-        float expand = 0.0f;       ///< 0 = fixed size, 1 = grows to `radius`.
+
+        /// Glow: radius of the falloff. Ripple: how far the wavefront travels.
+        /// Measured in canvas widths, so 1.0 spans the whole desk.
+        float radius = 0.08f;
+
+        float duration = 0.3f;     ///< Seconds from strike to fully faded.
+        float expand = 0.0f;       ///< 0 = fixed glow, 1 = travelling wavefront.
+        float thickness = 0.12f;   ///< Ripple only: width of the wavefront.
+
+        /// Falloff shape for a glow. 1 is linear, higher is softer-edged with a
+        /// brighter core -- which is what makes a flash look lit rather than
+        /// stamped on.
+        float softness = 2.0f;
+
         BlendMode blend = BlendMode::Add;
     };
 
@@ -114,9 +132,10 @@ public:
         Reaction r;
         r.enabled = true;
         r.color = Rgb{210, 235, 255};
-        r.radius = 0.075f;
+        r.radius = 0.10f;
         r.duration = 0.35f;
         r.expand = 0.0f;
+        r.softness = 2.2f;   // bright core, neighbours catch a little light
         r.blend = BlendMode::Add;
         return r;
     }
@@ -142,9 +161,10 @@ public:
         Reaction r;
         r.enabled = true;
         r.color = Rgb{255, 255, 255};
-        r.radius = 0.22f;
-        r.duration = 0.6f;
+        r.radius = 1.3f;     // past the corners: a full-desk ripple
+        r.duration = 0.9f;
         r.expand = 1.0f;
+        r.thickness = 0.28f;
         r.blend = BlendMode::Screen;
         return r;
     }

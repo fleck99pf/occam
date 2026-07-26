@@ -88,16 +88,27 @@ void OpenRgbDevice::buildKeyMap()
 
     for (int vk = 0; vk < 256; ++vk)
     {
-        const char* wanted = ledNameForVirtualKey(vk);
-        if (wanted == nullptr)
+        const char* const* candidates = ledNamesForVirtualKey(vk);
+        if (candidates == nullptr)
             continue;
-        for (std::size_t i = 0; i < controller_.ledNames.size(); ++i)
+
+        // Try each candidate spelling; the first that this keyboard actually
+        // has wins. Naming is a property of the device's OpenRGB layout, not a
+        // standard, so a single hardcoded name loses keys silently.
+        for (const char* const* name = candidates; *name != nullptr; ++name)
         {
-            if (controller_.ledNames[i] == wanted)
+            bool found = false;
+            for (std::size_t i = 0; i < controller_.ledNames.size(); ++i)
             {
-                keyToLed_[vk] = static_cast<int>(i);
-                break;
+                if (controller_.ledNames[i] == *name)
+                {
+                    keyToLed_[vk] = static_cast<int>(i);
+                    found = true;
+                    break;
+                }
             }
+            if (found)
+                break;
         }
     }
 }

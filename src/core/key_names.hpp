@@ -2,14 +2,15 @@
 
 namespace occam {
 
-/// OpenRGB's LED name for a Windows virtual-key code, or nullptr if unmapped.
+/// Candidate OpenRGB LED names for a Windows virtual-key code.
 ///
-/// OpenRGB names keyboard LEDs like "Key: A" and "Key: Escape", which is the
-/// only stable bridge between "a key was pressed" and "which LED lights up" --
-/// the matrix gives geometry but not identity.
+/// Returns a nullptr-terminated list, because LED naming is a property of the
+/// device's OpenRGB layout rather than a standard: the Ornata calls backslash
+/// "Key: \\ (ANSI)", other keyboards spell it differently. Trying several
+/// candidates keeps the mapping working across devices instead of silently
+/// losing keys, which is how the punctuation row went unmapped unnoticed.
 ///
-/// Deliberately maps only physical keys to positions. Nothing here reconstructs
-/// typed text: the caller wants a coordinate, and a coordinate is all it gets.
-const char* ledNameForVirtualKey(int virtualKey);
+/// Returns nullptr if this key has no known LED.
+const char* const* ledNamesForVirtualKey(int virtualKey);
 
 }  // namespace occam

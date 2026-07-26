@@ -188,10 +188,15 @@ void Engine::renderReactive(float t)
     for (const Splash& splash : splashes_)
     {
         const float age = (t - splash.born) / reaction.duration;
-        const float fade = 1.0f - age;                       // linear decay
-        const float radius = reaction.expand > 0.0f
-                                 ? reaction.radius * (0.15f + 0.85f * age)
-                                 : reaction.radius;
+        const float fade = 1.0f - age;  // linear decay to nothing
+
+        // Distance is measured in canvas cells, not normalised units, so a
+        // splash is round on the grid rather than stretched by the canvas
+        // being wider than it is tall.
+        const float aspect = static_cast<float>(reactive_.width())
+                           / static_cast<float>(reactive_.height());
+
+        const float wavefront = reaction.radius * age;
 
         for (std::size_t py = 0; py < reactive_.height(); ++py)
         {
@@ -202,17 +207,29 @@ void Engine::renderReactive(float t)
                 const float cx = (static_cast<float>(px) + 0.5f)
                                / static_cast<float>(reactive_.width());
                 const float dx = cx - splash.x;
-                const float dy = cy - splash.y;
+                const float dy = (cy - splash.y) / aspect;
                 const float dist = std::sqrt(dx * dx + dy * dy);
-                if (dist > radius)
-                    continue;
 
-                // Soft falloff to the rim; an expanding splash is brightest at
-                // its edge, a fixed one at its centre.
-                const float shape = reaction.expand > 0.0f
-                                        ? 1.0f - std::fabs(dist / radius - 0.7f) / 0.7f
-                                        : 1.0f - dist / radius;
-                const float intensity = fade * (shape > 0.0f ? shape : 0.0f);
+                float shape = 0.0f;
+                if (reaction.expand > 0.0f)
+                {
+                    // Travelling wavefront: brightest on the ring, falling off
+                    // either side of it.
+                    const float half = reaction.thickness * 0.5f;
+                    const float offset = std::fabs(dist - wavefront);
+                    if (offset < half)
+                        shape = 1.0f - offset / half;
+                }
+                else if (dist < reaction.radius)
+                {
+                    // Radial glow with a soft shoulder. `softness` above 1
+                    // keeps a bright core while easing the edge out, so
+                    // neighbouring keys catch a little light.
+                    const float normalised = dist / reaction.radius;
+                    shape = std::pow(1.0f - normalised, reaction.softness);
+                }
+
+                const float intensity = fade * shape;
                 if (intensity <= 0.0f)
                     continue;
 
