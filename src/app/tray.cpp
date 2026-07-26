@@ -496,14 +496,48 @@ void TrayApp::onDeviceChange()
         return;
     }
 
+    restartOpenRgbAsync("device returned");
+}
+
+void TrayApp::onResume()
+{
+    if (engine_ == nullptr)
+        return;
+
+    std::printf("[power] resumed from sleep\n");
+    std::fflush(stdout);
+
+    // Presence tracking is meaningless across a suspend: the devices were here
+    // before and are here after, so nothing looks like an arrival even though
+    // every handle in the system was torn down and rebuilt while we slept.
+    // Reseed it, then restart unconditionally rather than waiting for a
+    // transition that will never come.
+    ornataPresent_ = !hid::enumerate(0x1532, 0x025D).empty();
+    basiliskPresent_ = !hid::enumerate(0x1532, 0x0099).empty();
+
+    engine_->notifyDeviceChange();
+
+    if (serviceControllable_)
+    {
+        restartOpenRgbAsync("resumed from sleep");
+    }
+    else
+    {
+        std::printf("[power] cannot restart the OpenRGB service (not elevated); "
+                    "keyboard and mouse lighting may need it restarted by hand\n");
+        std::fflush(stdout);
+    }
+}
+
+void TrayApp::restartOpenRgbAsync(const char* reason)
+{
     // Throttle hard. A restart takes seconds and drops all OpenRGB lighting
     // while it runs, and a device that bounces must not put us in a loop.
     const auto now = std::chrono::steady_clock::now();
     if (lastServiceRestart_.time_since_epoch().count() != 0
         && now - lastServiceRestart_ < std::chrono::seconds(30))
     {
-        std::printf("[openrgb] device returned, but a restart ran recently; "
-                    "skipping\n");
+        std::printf("[openrgb] %s, but a restart ran recently; skipping\n", reason);
         std::fflush(stdout);
         return;
     }
@@ -511,8 +545,9 @@ void TrayApp::onDeviceChange()
 
     // Off the message thread: this blocks for seconds, and a stalled message
     // loop means a frozen tray icon and a system that thinks we have hung.
-    std::thread([this] {
-        std::printf("[openrgb] device returned; restarting the service\n");
+    const std::string why = reason;
+    std::thread([this, why] {
+        std::printf("[openrgb] %s; restarting the service\n", why.c_str());
         std::fflush(stdout);
 
         std::string error;
@@ -698,6 +733,13 @@ long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
         }
         return 0;
     }
+
+    case WM_POWERBROADCAST:
+        // Waking up. Treated as more severe than a hotplug, since everything
+        // was torn down while we slept.
+        if (wparam == PBT_APMRESUMEAUTOMATIC || wparam == PBT_APMRESUMESUSPEND)
+            onResume();
+        return TRUE;
 
     case WM_DEVICECHANGE:
         // Arrival or removal of anything. We deliberately do not filter on a

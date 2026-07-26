@@ -362,6 +362,38 @@ int hotplugTest(occam::Engine& engine)
     return pass ? 0 : 1;
 }
 
+/// Print an effect as ASCII, one character per canvas cell.
+///
+/// Cheap way to check an effect's *layout* without hardware: whether shapes land
+/// in the band intended for them, which is the kind of mistake that is obvious
+/// on sight and invisible in a brightness average.
+int previewEffect(const char* profileId, float atTime)
+{
+    auto effect = occam::profiles()[occam::profileIndex(profileId)].create();
+    occam::Canvas canvas(32, 12);
+
+    // Step from zero so simulations reach the requested moment naturally.
+    const float dt = 1.0f / 40.0f;
+    for (float t = 0.0f; t < atTime; t += dt)
+        effect->render(canvas, t, dt);
+
+    const char* ramp = " .:-=+*#%@";
+    std::printf("%s at t=%.1fs   (rows 0-4 = soundbar band, 4-11 = keyboard)\n\n",
+                profileId, atTime);
+    for (std::size_t y = 0; y < canvas.height(); ++y)
+    {
+        std::printf("  %2zu |", y);
+        for (std::size_t x = 0; x < canvas.width(); ++x)
+        {
+            const occam::Texel& c = canvas.at(x, y);
+            const float v = std::min(1.0f, (c.r + c.g + c.b) / 3.0f * 2.0f);
+            std::printf("%c", ramp[static_cast<int>(v * 9.0f)]);
+        }
+        std::printf("|\n");
+    }
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     // Unbuffer stdout. Redirected output is otherwise block-buffered, and this
@@ -371,6 +403,9 @@ int main(int argc, char** argv)
     std::setvbuf(stdout, nullptr, _IONBF, 0);
 
     std::printf("%s %s\n\n", occam::kProjectName, occam::kVersion);
+
+    if (argc > 2 && std::string(argv[1]) == "preview")
+        return previewEffect(argv[2], argc > 3 ? std::strtof(argv[3], nullptr) : 6.0f);
 
     if (argc > 1 && std::string(argv[1]) == "effectstat")
         return effectStat(argc > 2 ? std::strtof(argv[2], nullptr) : 60.0f);

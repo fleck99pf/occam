@@ -16,6 +16,15 @@
 namespace occam {
 namespace {
 
+/// Top of the playfield, as a fraction of canvas height.
+///
+/// The game is confined to the keyboard's rows. The soundbar is a diffuse
+/// reflector and cannot render a paddle -- an edge that crisp becomes a smear --
+/// so it gets a derived signal instead, per the rule in CLAUDE.md that cellular
+/// or spatially sharp effects must summarise for the bar rather than downsample
+/// onto it. Matches the Ornata's canvas region.
+constexpr float kFieldTop = 0.35f;
+
 constexpr float kPaddleInset = 1.6f;
 constexpr float kPaddleThickness = 0.9f;
 constexpr float kBallRadius = 0.62f;
@@ -224,8 +233,13 @@ void PongEffect::render(Canvas& canvas, float t, float dt)
     const bool vertical = orientation_ == Orientation::Vertical;
     const float width = static_cast<float>(canvas.width());
     const float height = static_cast<float>(canvas.height());
-    const float along = vertical ? height : width;
-    const float across = vertical ? width : height;
+
+    // The playfield is the keyboard's band only, never the full canvas.
+    const float fieldTop = height * kFieldTop;
+    const float fieldHeight = height - fieldTop;
+
+    const float along = vertical ? fieldHeight : width;
+    const float across = vertical ? width : fieldHeight;
 
     // Fixed substeps: a thin paddle is easy to tunnel through when a single
     // frame can carry the ball past it, and dt varies with the tick rate.
@@ -243,12 +257,15 @@ void PongEffect::render(Canvas& canvas, float t, float dt)
                                                 : kPaddleFractionHorizontal);
 
     // Map along/across back to x/y only here, at draw time.
+    // Map along/across to x/y, then shift down into the keyboard band.
     const auto rect = [&](float a0, float c0, float a1, float c1,
                           Rgb color, float intensity) {
         if (vertical)
-            drawRect(canvas, c0, a0, c1, a1, color, intensity);
+            drawRect(canvas, c0, a0 + fieldTop, c1, a1 + fieldTop,
+                     color, intensity);
         else
-            drawRect(canvas, a0, c0, a1, c1, color, intensity);
+            drawRect(canvas, a0, c0 + fieldTop, a1, c1 + fieldTop,
+                     color, intensity);
     };
 
     // Centre net: dashed, dim, static. It frames the field without competing
@@ -269,7 +286,30 @@ void PongEffect::render(Canvas& canvas, float t, float dt)
 
     const float ballA = ballAlong_ * along;
     const float ballC = ballAcross_ * across;
-    drawBall(canvas, vertical ? ballC : ballA, vertical ? ballA : ballC, kBallColor);
+    const float ballScreenX = vertical ? ballC : ballA;
+    const float ballScreenY = (vertical ? ballA : ballC) + fieldTop;
+    drawBall(canvas, ballScreenX, ballScreenY, kBallColor);
+
+    // The soundbar's band carries a derived signal rather than any part of the
+    // field: a soft glow tracking the ball's horizontal position, brightening
+    // as it nears either end. On a diffuse bar that reads as "where the play
+    // is", which is the most a wash can honestly convey.
+    const float progress = vertical ? ballAcross_ : ballAlong_;
+    const float tension = std::fabs(progress - 0.5f) * 2.0f;
+    for (int y = 0; y < static_cast<int>(fieldTop) + 1; ++y)
+    {
+        // Fade out toward the field, so the two bands do not appear joined.
+        const float depth =
+            1.0f - static_cast<float>(y) / std::max(1.0f, fieldTop);
+        for (int x = 0; x < static_cast<int>(width); ++x)
+        {
+            const float dx = ((static_cast<float>(x) + 0.5f) - ballScreenX) / width;
+            const float glow = std::exp(-dx * dx * 26.0f);
+            const Rgb tint = progress < 0.5f ? kLowColor : kHighColor;
+            addLight(canvas, x, y, tint,
+                     glow * depth * (0.22f + 0.30f * tension));
+        }
+    }
 
     // A conceded point washes that end of the field briefly -- the only moment
     // the effect raises its voice, which is what makes it register.

@@ -52,6 +52,12 @@ private:
     void updateIcon();
     void buildSwatches();
     void onDeviceChange();
+
+    /// Handle waking from sleep. Distinct from a hotplug: devices re-enumerate
+    /// while suspended, so OpenRGB's handles go stale with no absent->present
+    /// transition for us to notice, and the restart has to be unconditional.
+    void onResume();
+    void restartOpenRgbAsync(const char* reason);
     void startEngineThread();
     void stopEngineThread();
 
