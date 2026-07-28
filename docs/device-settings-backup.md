@@ -10,8 +10,13 @@ Everything here was read from the hardware, not from a Synapse profile export.
 
 | Device | PID | Firmware | Serial |
 |---|---|---|---|
-| Leviathan V2 Pro | `0x0548` | v1.3 | `562350B03200073` |
-| Basilisk V3 | `0x0099` | v1.2 | `632517H21315375` |
+| Leviathan V2 Pro | `0x0548` | v1.3 | *(redacted)* |
+| Basilisk V3 | `0x0099` | v1.2 | *(redacted)* |
+
+Serials are deliberately not recorded here now that this repository is public.
+They identify specific physical units and some vendors treat one as informal
+proof of ownership, and nothing in this project needs them. Read them back at
+any time with `python -m occam_probe identify --pid <pid>`.
 | Ornata V2 | `0x025D` | — | — |
 
 The Ornata cannot be queried: Windows denies write access to its control

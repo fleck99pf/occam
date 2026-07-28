@@ -681,7 +681,7 @@ void TrayApp::showMenu()
     // than merely unclickable, which is what makes it read as a heading instead
     // of an option that does nothing.
     const char* activeLabel = profiles()[activeProfile_].label;
-    std::wstring title = L"occam — ";
+    std::wstring title = L"occam â€” ";
     title.append(activeLabel, activeLabel + std::strlen(activeLabel));
     AppendMenuW(menu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, title.c_str());
     if (titleIcon_ != nullptr)

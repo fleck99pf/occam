@@ -151,3 +151,12 @@ service outright.
 
 Findings so far are in [docs/environment.md](docs/environment.md) and
 [docs/razer-protocol.md](docs/razer-protocol.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
+
+The Razer wire format this depends on is also documented by the GPL-2.0
+[openrazer](https://openrazer.github.io/) project. No code was taken from it;
+see the Provenance section of [docs/razer-protocol.md](docs/razer-protocol.md)
+for a precise account of what that means.

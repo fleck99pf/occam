@@ -1,5 +1,41 @@
 # The Razer control protocol, as observed here
 
+## Provenance
+
+Worth being precise about, since this repository is MIT-licensed and
+[openrazer](https://openrazer.github.io/) — which documents the same frame
+format — is GPL-2.0.
+
+**No openrazer source code was copied, adapted, or consulted line by line.** The
+implementations — `tools/leviathan_probe/occam_probe/razer.py` and
+`src/core/leviathan_device.cpp` — were written against the byte layout described
+below, and every claim in this document was independently confirmed against
+traffic captured from real hardware: see the CRC verification and the worked
+examples further down.
+
+What openrazer contributes is *prior public documentation of the same facts*. The
+90-byte frame layout is a description of how a piece of hardware behaves: a
+sequence of bytes on a wire, and an XOR over a range of them. It is credited here
+because that is honest and useful to a reader, not because anything was taken
+from it.
+
+This is **not** a clean-room reimplementation, and is not claimed as one: no
+separation was maintained between someone reading the prior documentation and
+someone writing the code. The claim is narrower and checkable — the layout is a
+factual interface description, it was verified here rather than assumed, and no
+GPL-licensed source was used.
+
+**The parts that matter most are original in any case.** openrazer has no support
+for the Leviathan V2 Pro. Its 64-byte frame size, its control interface being
+`MI_04` rather than the vendor-defined collection, the LED frame's row and column
+header, and the 15-triple colour block were all decoded here from captured
+traffic, and are documented publicly in this file for the first time as far as I
+know.
+
+If any of the above is wrong, or an openrazer maintainer disagrees with this
+characterisation, please open an issue — I would rather correct it than argue it.
+
+
 ## Frame layout
 
 Razer peripherals take commands as HID **feature reports**, written with
@@ -38,13 +74,13 @@ and reported no control interface at all.
 Status values: `0x00` new command, `0x01` busy, `0x02` success, `0x03` failure,
 `0x04` timeout, `0x05` not supported.
 
-This layout is documented by the [openrazer](https://openrazer.github.io/)
-project (GPL-2.0). It is reproduced here as a description of the wire format —
-a fact about the hardware — rather than as code taken from that project.
+The same layout is documented by [openrazer](https://openrazer.github.io/)
+(GPL-2.0); see Provenance at the top of this file for exactly what that does and
+does not mean here.
 
 **This layout is confirmed, not assumed.** Frames captured live from Razer
-Synapse on this machine parse cleanly against it and every one of them passes
-the CRC check above.
+Synapse parse cleanly against it, and every one of them passes the CRC check
+above.
 
 ## Reading traffic without a capture driver
 

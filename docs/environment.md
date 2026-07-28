@@ -145,12 +145,14 @@ entry rather than a rebuild. Neither is worth designing around now.
 
 ### SDK server exposure
 
-The SDK server binds `0.0.0.0:6742` — all interfaces, no authentication. There is
-currently **no inbound firewall rule for OpenRGB**, so it is not actually
-reachable from the LAN today; the exposure would begin the moment something adds
-an allow rule. Binding it to loopback closes that off for good: add
-`--server-host 127.0.0.1` to the service's binary path. Nothing in this project
-needs it reachable off-box.
+OpenRGB's SDK server binds `0.0.0.0:6742` by default — all interfaces, no
+authentication. Windows' default-deny inbound firewall means that is normally
+not reachable from the LAN, but the exposure would begin the moment an allow
+rule appears, whether added deliberately or by an installer.
+
+Binding it to loopback closes that off regardless: add `--server-host 127.0.0.1`
+to the service's binary path. Nothing in this project needs it reachable
+off-box, so that is worth doing on any machine running it.
 
 Note also that the service runs as `LocalSystem` and therefore reads
 `LocalSystem`'s profile, not the user's. `%APPDATA%\OpenRGB\OpenRGB.json` belongs

@@ -1,9 +1,10 @@
 """Razer's HID feature-report protocol.
 
-The frame layout is common to every Razer peripheral that speaks this protocol,
-and is documented by the openrazer project (GPL-2.0) from its own reverse
-engineering. Only the wire format is reproduced here -- the structure is a fact
-about the device, not code copied from that project.
+The frame layout is common to every Razer peripheral that speaks this protocol.
+It was written from the byte layout in docs/razer-protocol.md and verified
+against captured traffic; the same format is also documented by the openrazer
+project (GPL-2.0), and no code was taken from it. See the Provenance section of
+docs/razer-protocol.md.
 
 **The report size is not fixed at 90 bytes.** The keyboard and mouse use 90, but
 the Leviathan V2 Pro uses 64, with the identical field layout anchored to both
