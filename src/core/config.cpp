@@ -129,10 +129,17 @@ std::string defaultConfigPath()
 {
     // Deliberately not using the Windows headers here: config.cpp is otherwise
     // platform-free, and the environment variable is all that is needed.
-    const char* programData = std::getenv("ProgramData");
-    if (programData == nullptr)
+    // _dupenv_s rather than getenv, which MSVC deprecates at /W4; it allocates,
+    // so the value is copied into the result and released straight away.
+    char* programData = nullptr;
+    std::size_t length = 0;
+    if (_dupenv_s(&programData, &length, "ProgramData") != 0
+        || programData == nullptr)
         return {};
-    return std::string(programData) + "\\occam\\config.json";
+
+    const std::string path = std::string(programData) + "\\occam\\config.json";
+    std::free(programData);
+    return path;
 }
 
 bool loadConfig(const std::string& path, Config& out, std::string& error,

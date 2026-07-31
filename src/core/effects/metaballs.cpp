@@ -61,8 +61,13 @@ void MetaballsEffect::render(Canvas& canvas, float t, float dt)
             const float halo = std::clamp(field * 0.16f, 0.0f, 0.14f);
             const float value = std::min(1.0f, halo + shaped * 0.92f);
 
+            // Violet halo warming to magenta at the core. The previous band
+            // put a *blue* core at hue 0.56, squarely inside plasma's range --
+            // which is why the two profiles were hard to tell apart whenever
+            // plasma drifted cool. Running the other way keeps this one firmly
+            // at the magenta end and leaves a clear gap between them.
             canvas.at(px, py) =
-                fx::fromRgb(fromHsv(0.78f - shaped * 0.22f, 0.78f, value));
+                fx::fromRgb(fromHsv(0.72f + shaped * 0.14f, 0.80f, value));
         }
     }
 }

@@ -20,10 +20,14 @@ public:
     {
         Reaction r;
         r.enabled = true;
-        r.color = Rgb{120, 255, 235};
-        r.radius = 0.12f;
-        r.duration = 0.45f;
-        r.softness = 2.0f;
+        // Reads as a node on the board briefly energising. The base is almost
+        // black, so Add carries it -- the old settings were understated less
+        // because of the colour than the geometry: radius 0.12 with a squared
+        // falloff lights barely a key and a half.
+        r.color = Rgb{160, 255, 245};
+        r.radius = 0.24f;
+        r.duration = 0.70f;
+        r.softness = 1.5f;
         r.blend = BlendMode::Add;
         return r;
     }

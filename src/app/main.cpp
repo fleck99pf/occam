@@ -145,8 +145,11 @@ std::string setupOutput()
 
     // %LOCALAPPDATA% rather than %PROGRAMDATA%: per-user and reliably writable
     // even when running unelevated.
-    const char* localAppData = std::getenv("LOCALAPPDATA");
-    if (localAppData == nullptr)
+    // GetEnvironmentVariableA rather than getenv: this is a Windows-only
+    // binary already calling Win32 here, and the CRT function is deprecated on
+    // MSVC, which was the build's only warning at /W4.
+    char localAppData[MAX_PATH] = {};
+    if (GetEnvironmentVariableA("LOCALAPPDATA", localAppData, MAX_PATH) == 0)
         return {};
 
     const std::string directory = std::string(localAppData) + "\\occam";

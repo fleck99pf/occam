@@ -7,6 +7,7 @@
 
 #include "core/effects/circuit.hpp"
 #include "core/effects/fire.hpp"
+#include "core/effects/fireworks.hpp"
 #include "core/effects/focus.hpp"
 #include "core/effects/life.hpp"
 #include "core/effects/metaballs.hpp"

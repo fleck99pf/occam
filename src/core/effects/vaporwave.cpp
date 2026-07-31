@@ -54,8 +54,14 @@ void VaporwaveEffect::render(Canvas& canvas, float t, float dt)
             const float below = (fy - horizon_) / (1.0f - horizon_);
             const float z = 1.0f / std::max(0.04f, below);
 
-            const float rowPhase = fx::fract(z * 0.30f - t * scroll_);
-            const float rowLine = 1.0f - std::min(1.0f, rowPhase * 12.0f);
+            // Symmetric about the line centre, matching the verticals below.
+            // A bare fract() ramps up to full brightness and then wraps, which
+            // snaps the row from its brightest to black in one frame -- every
+            // grid line strobing off as it scrolls. Folding the phase makes a
+            // line fade in and back out instead.
+            const float rowPhase =
+                std::fabs(fx::fract(z * 0.30f - t * scroll_) - 0.5f);
+            const float rowLine = 1.0f - std::min(1.0f, rowPhase * 9.0f);
 
             // Verticals converge on a vanishing point straight ahead.
             const float perspectiveX = (fx - 0.5f) * z;
@@ -63,10 +69,16 @@ void VaporwaveEffect::render(Canvas& canvas, float t, float dt)
             const float colLine = 1.0f - std::min(1.0f, colPhase * 14.0f);
 
             const float line = std::max(rowLine, colLine);
-            const float depthFade = 0.25f + 0.75f * below;
+
+            // Near the horizon z grows without bound, so a cell spans several
+            // grid periods and the lines there are shimmer rather than
+            // geometry. Fading them out over the top of the ground removes the
+            // aliasing instead of averaging it, and reads as haze.
+            const float horizonFade = std::min(1.0f, below * 3.5f);
+            const float depthFade = horizonFade * (0.18f + 0.52f * below);
 
             canvas.at(px, py) = fx::mix(fx::fromRgb(Rgb{20, 5, 45}),
-                                    fx::fromRgb(Rgb{90, 255, 240}), line * depthFade);
+                                    fx::fromRgb(Rgb{70, 205, 195}), line * depthFade);
         }
     }
 }

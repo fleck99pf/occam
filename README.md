@@ -125,7 +125,7 @@ Uninstall keeps config and saved state unless given `-Purge`.
   `MI_04`, two rows of 15 RGB LEDs. Confirmed by writing a colour and watching
   the device change. Note it powers off and leaves the USB bus when idle, so it
   must be awake to work on.
-- **Phase 2 — controller core: done.** Ten profiles, tray with profile switching
+- **Phase 2 — controller core: done.** Eleven profiles, tray with profile switching
   and persistence, keypress reactivity via Raw Input, a measured 60 Hz with a
   genuinely idle static path (0.00% of a core on Off).
 - **Phase 3 — hotplug: done.** Reconnect backoff, `WM_DEVICECHANGE`,

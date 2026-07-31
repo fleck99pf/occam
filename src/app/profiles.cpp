@@ -27,6 +27,7 @@ const std::vector<Profile>& profiles()
         {"life",      "Game of Life",   make<LifeEffect>()},
         {"vaporwave", "Vaporwave",      make<VaporwaveEffect>()},
         {"fire",      "Fire",           make<FireEffect>()},
+        {"fireworks", "Fireworks",      make<FireworksEffect>()},
         {"pong",      "Pong (horizontal)", make<PongEffect>()},
         {"pong_v",    "Pong (vertical)"  ,
          [] {

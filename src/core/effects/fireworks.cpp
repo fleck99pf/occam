@@ -1,0 +1,381 @@
+#include "core/effects/fireworks.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+#include "core/effects/util.hpp"
+#include "core/layout.hpp"
+
+namespace occam {
+namespace {
+
+/// Smoothed lattice noise. `hashNoise` alone is per-cell white noise, which at
+/// 32x12 looks like static rather than weather; interpolating it is what turns
+/// it into cloud.
+float valueNoise(float x, float y, int seed)
+{
+    const float xi = std::floor(x);
+    const float yi = std::floor(y);
+    const float xf = x - xi;
+    const float yf = y - yi;
+
+    // Smoothstep the interpolant so cell boundaries do not show as creases.
+    const float u = xf * xf * (3.0f - 2.0f * xf);
+    const float v = yf * yf * (3.0f - 2.0f * yf);
+
+    const int ix = static_cast<int>(xi);
+    const int iy = static_cast<int>(yi);
+
+    const float a = fx::hashNoise(ix, iy, seed);
+    const float b = fx::hashNoise(ix + 1, iy, seed);
+    const float c = fx::hashNoise(ix, iy + 1, seed);
+    const float d = fx::hashNoise(ix + 1, iy + 1, seed);
+
+    const float top = a + (b - a) * u;
+    const float bottom = c + (d - c) * u;
+    return top + (bottom - top) * v;
+}
+
+/// A saturated colour at a random hue. Random RGB reads muddy -- picking a hue
+/// and keeping saturation high is what makes a shell look like a firework
+/// rather than like a dimmed bulb.
+///
+/// Saturation is near the maximum on purpose. Embers are drawn additively and
+/// overlap heavily just after a burst, so any light left in the off-channels
+/// accumulates and drags the whole cluster toward white; at 0.72 that happened
+/// readily. Leaving those channels near zero is what keeps a red shell red.
+Rgb randomShellColor(unsigned& state)
+{
+    return fromHsv(fx::randomUnit(state), 0.96f, 1.0f);
+}
+
+}  // namespace
+
+float FireworksEffect::cloudAt(float fx_, float fy_, float t) const
+{
+    // Three octaves drifting at different rates, so the cloud deforms as it
+    // travels instead of sliding past as a rigid pattern.
+    float value = valueNoise(fx_ * 3.0f + t * 0.013f, fy_ * 2.2f, 11) * 0.62f;
+    value += valueNoise(fx_ * 6.5f + t * 0.024f, fy_ * 4.5f, 23) * 0.26f;
+    value += valueNoise(fx_ * 13.0f + t * 0.040f, fy_ * 9.0f, 37) * 0.12f;
+
+    // Bias toward clear sky: patchy cloud reads as weather, an even wash reads
+    // as fog and would flatten the whole profile. The threshold sets how much
+    // of the sky is covered; the tint below sets how bright it gets.
+    return std::clamp((value - 0.43f) * 2.0f, 0.0f, 1.0f);
+}
+
+bool FireworksEffect::launchShell(float keyX, float keyY)
+{
+    Shell* free = nullptr;
+    for (Shell& shell : shells_)
+    {
+        if (!shell.active)
+        {
+            free = &shell;
+            break;
+        }
+    }
+    if (free == nullptr)
+        return false;
+
+    const float span = 1.0f - layout::kKeyboardTop;
+    const float rel = std::clamp((keyY - layout::kKeyboardTop) / span, 0.0f, 1.0f);
+
+    free->active = true;
+    free->x = std::clamp(keyX, 0.03f, 0.97f);
+    free->y = launchY_;
+    free->burstY = burstHigh_ + rel * (burstLow_ - burstHigh_);
+
+    // Solve for the speed that just reaches the apogee, so a shell decelerates
+    // into its burst rather than stopping dead at an arbitrary height.
+    const float rise = std::max(0.05f, launchY_ - free->burstY);
+    free->vy = -std::sqrt(2.0f * gravity_ * rise);
+
+    free->color = randomShellColor(random_);
+
+    // Roughly one in five is two-tone: core one hue, embers another. Enough
+    // variety to notice over a session without every shell being a novelty.
+    free->spark = fx::randomUnit(random_) < 0.2f ? randomShellColor(random_)
+                                                 : free->color;
+
+    if (flashOnLaunch_)
+        addFlash(free->x, free->color, flashGain_ * 0.35f, 0.18f);
+
+    return true;
+}
+
+void FireworksEffect::burstShell(const Shell& shell)
+{
+    const int count = 12 + static_cast<int>(fx::randomUnit(random_) * 8.0f);
+    const float spin = fx::randomUnit(random_) * 6.2831853f;
+    const float speed = 0.22f + fx::randomUnit(random_) * 0.12f;
+
+    int spawned = 0;
+    for (Particle& particle : particles_)
+    {
+        if (spawned >= count)
+            break;
+        if (particle.active)
+            continue;
+
+        // Even angular spread with jitter: a purely random spread clumps and
+        // reads as a splatter rather than a shell.
+        const float angle = spin
+            + (static_cast<float>(spawned) / static_cast<float>(count))
+                  * 6.2831853f
+            + (fx::randomUnit(random_) - 0.5f) * 0.35f;
+        const float magnitude = speed * (0.55f + fx::randomUnit(random_) * 0.65f);
+
+        particle.active = true;
+
+        // Start spread along the direction of travel rather than all at one
+        // point. Coincident embers accumulate additively, and a dozen of them
+        // on one cell drive even a fully saturated colour to white -- the pile
+        // up at detonation, not the hue, is what made bursts look colourless.
+        particle.x = shell.x + std::cos(angle) * 0.020f;
+        particle.y = shell.y + std::sin(angle) * 0.020f * aspect_;
+
+        particle.vx = std::cos(angle) * magnitude;
+
+        // Scaled by aspect so the spray is round on the LED grid rather than
+        // stretched by the canvas being far wider than it is tall.
+        particle.vy = std::sin(angle) * magnitude * aspect_;
+
+        particle.age = 0.0f;
+        particle.life = 0.75f + fx::randomUnit(random_) * 0.6f;
+        particle.color = fx::randomUnit(random_) < 0.28f ? shell.spark : shell.color;
+        ++spawned;
+    }
+
+    if (flashOnDetonate_)
+        addFlash(shell.x, shell.color, flashGain_, 0.34f);
+}
+
+void FireworksEffect::addFlash(float x, Rgb color, float gain, float life)
+{
+    Flash* target = nullptr;
+    for (Flash& flash : flashes_)
+    {
+        if (!flash.active)
+        {
+            target = &flash;
+            break;
+        }
+    }
+
+    // Rather than drop a flash when the pool is full, replace the oldest --
+    // a detonation the bar ignores is more obviously wrong than one that
+    // cuts an earlier flash short.
+    if (target == nullptr)
+    {
+        target = &flashes_[0];
+        for (Flash& flash : flashes_)
+            if (flash.age > target->age)
+                target = &flash;
+    }
+
+    target->active = true;
+    target->x = x;
+    target->age = 0.0f;
+    target->life = life;
+    target->gain = gain;
+    target->color = color;
+}
+
+void FireworksEffect::onInput(const InputEvent& event)
+{
+    lastInput_ = elapsed_;
+
+    if (tokens_ < 1.0f)
+        return;
+    if (launchShell(event.x, event.y))
+        tokens_ -= 1.0f;
+}
+
+void FireworksEffect::render(Canvas& canvas, float t, float dt)
+{
+    elapsed_ = t;
+    aspect_ = static_cast<float>(canvas.width())
+           / static_cast<float>(canvas.height());
+    dt = std::clamp(dt, 0.0f, 0.1f);   // a stall must not teleport the physics
+
+    tokens_ = std::min(tokenCapacity_, tokens_ + tokenRefill_ * dt);
+
+    // Autonomous launches, but only once the keyboard has been quiet for a
+    // long while -- see the header for why this is gated on true idleness.
+    if (t - lastInput_ > idleLaunchAfter_)
+    {
+        if (t >= nextAutoLaunch_)
+        {
+            launchShell(0.12f + fx::randomUnit(random_) * 0.76f,
+                        layout::kKeyboardTop
+                            + fx::randomUnit(random_) * (1.0f - layout::kKeyboardTop));
+            nextAutoLaunch_ = t + idleLaunchMin_
+                + fx::randomUnit(random_) * (idleLaunchMax_ - idleLaunchMin_);
+        }
+    }
+    else
+    {
+        // Keep the timer just ahead of the idle gate, so going quiet does not
+        // immediately fire a shell that was scheduled during typing.
+        nextAutoLaunch_ = t + idleLaunchMin_;
+    }
+
+    for (Shell& shell : shells_)
+    {
+        if (!shell.active)
+            continue;
+        shell.vy += gravity_ * dt;
+        shell.y += shell.vy * dt;
+        if (shell.y <= shell.burstY || shell.vy >= 0.0f)
+        {
+            burstShell(shell);
+            shell.active = false;
+        }
+    }
+
+    for (Particle& particle : particles_)
+    {
+        if (!particle.active)
+            continue;
+        particle.age += dt;
+        if (particle.age >= particle.life)
+        {
+            particle.active = false;
+            continue;
+        }
+        particle.vy += gravity_ * aspect_ * dt;
+
+        // Air drag, so embers slow and hang rather than flying off the edge.
+        const float drag = std::max(0.0f, 1.0f - 1.15f * dt);
+        particle.vx *= drag;
+        particle.vy *= drag;
+        particle.x += particle.vx * dt;
+        particle.y += particle.vy * dt;
+    }
+
+    for (Flash& flash : flashes_)
+    {
+        if (!flash.active)
+            continue;
+        flash.age += dt;
+        if (flash.age >= flash.life)
+            flash.active = false;
+    }
+
+    // --- Background -----------------------------------------------------
+
+    const float width = static_cast<float>(canvas.width());
+    const float height = static_cast<float>(canvas.height());
+
+    for (std::size_t py = 0; py < canvas.height(); ++py)
+    {
+        const float fy = (static_cast<float>(py) + 0.5f) / height;
+        for (std::size_t px = 0; px < canvas.width(); ++px)
+        {
+            const float fxn = (static_cast<float>(px) + 0.5f) / width;
+            const float cloud = cloudAt(fxn, fy, t);
+
+            // Cloud has to stay well under the bursts: it is the backdrop, and
+            // anything bright enough to notice on its own competes with them.
+            Texel sky = fx::mix(fx::fromRgb(Rgb{3, 4, 11}),
+                                fx::fromRgb(Rgb{22, 26, 44}), cloud);
+
+            // Moon, occluded by whatever cloud drifts in front of it.
+            const float dx = fxn - moonX_;
+            const float dy = (fy - moonY_) / aspect_;
+            const float d = std::sqrt(dx * dx + dy * dy);
+            if (d < moonRadius_)
+            {
+                const float disc =
+                    std::pow(1.0f - d / moonRadius_, 0.55f) * (1.0f - cloud * 0.65f);
+                sky = fx::mix(sky, fx::fromRgb(Rgb{225, 230, 245}),
+                              std::clamp(disc, 0.0f, 1.0f));
+            }
+
+            canvas.at(px, py) = sky;
+        }
+    }
+
+    // --- Soundbar's derived flash ---------------------------------------
+    //
+    // Painted only into y < skyTop_, which no other device samples. Positioned
+    // horizontally rather than washing the whole bar: horizontal placement is
+    // the one thing the bar can genuinely render, so a burst on the left should
+    // bloom on the left.
+
+    for (const Flash& flash : flashes_)
+    {
+        if (!flash.active)
+            continue;
+        const float fade = 1.0f - flash.age / flash.life;
+        const float intensity = fade * fade * flash.gain;
+
+        for (std::size_t py = 0; py < canvas.height(); ++py)
+        {
+            const float fy = (static_cast<float>(py) + 0.5f) / height;
+            if (fy >= skyTop_)
+                break;
+            for (std::size_t px = 0; px < canvas.width(); ++px)
+            {
+                const float fxn = (static_cast<float>(px) + 0.5f) / width;
+                const float offset = (fxn - flash.x) / flashWidth_;
+                const float falloff = std::exp(-offset * offset);
+                fx::addLight(canvas, static_cast<int>(px), static_cast<int>(py),
+                             flash.color, intensity * falloff);
+            }
+        }
+    }
+
+    // --- Shells and embers ----------------------------------------------
+
+    for (const Shell& shell : shells_)
+    {
+        if (!shell.active)
+            continue;
+
+        fx::addSoftPoint(canvas, shell.x * width, shell.y * height,
+                         Rgb{255, 240, 210}, 1.0f, 1.1f);
+
+        // A short trail behind it, thinning with distance.
+        for (int step = 1; step <= 4; ++step)
+        {
+            const float back = shell.y + static_cast<float>(step) * 0.030f;
+            fx::addSoftPoint(canvas, shell.x * width, back * height, shell.color,
+                             0.42f / static_cast<float>(step), 0.9f);
+        }
+    }
+
+    for (const Particle& particle : particles_)
+    {
+        if (!particle.active)
+            continue;
+
+        const float life = 1.0f - particle.age / particle.life;
+
+        // A real shell flashes white at detonation, but only for an instant.
+        // Keying that to *normalised* life made it last 62% of the particle's
+        // lifetime -- half a second or more, covering the whole bright phase --
+        // so every burst read as white whatever colour it actually was. Real
+        // time, and only part of the way to white, keeps the flash as an accent
+        // on the detonation rather than the thing you see.
+        const float flash =
+            std::clamp(1.0f - particle.age / 0.07f, 0.0f, 1.0f) * 0.45f;
+        const Rgb color{
+            static_cast<std::uint8_t>(particle.color.r
+                + (255 - particle.color.r) * flash),
+            static_cast<std::uint8_t>(particle.color.g
+                + (255 - particle.color.g) * flash),
+            static_cast<std::uint8_t>(particle.color.b
+                + (255 - particle.color.b) * flash)};
+
+        // Held below 1 because embers overlap and `addLight` accumulates: a
+        // dozen particles at full intensity clip every channel and the burst
+        // goes white again by a different route.
+        fx::addSoftPoint(canvas, particle.x * width, particle.y * height, color,
+                         life * life * 0.72f, 0.95f);
+    }
+}
+
+}  // namespace occam

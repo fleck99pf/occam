@@ -17,11 +17,16 @@ public:
     {
         Reaction r;
         r.enabled = true;
-        r.color = Rgb{240, 210, 255};
-        r.radius = 0.16f;
-        r.duration = 0.5f;
-        r.softness = 2.4f;
-        r.blend = BlendMode::Screen;
+        // Cyan-white against a violet-to-magenta field, so the flash separates
+        // by hue and not only by brightness. Screening a near-white over an
+        // already-bright blob is close to a no-op, which is why this used to
+        // vanish precisely when it landed somewhere interesting; Add pushes
+        // past the surface instead.
+        r.color = Rgb{170, 240, 255};
+        r.radius = 0.30f;
+        r.duration = 0.75f;
+        r.softness = 1.6f;
+        r.blend = BlendMode::Add;
         return r;
     }
 };

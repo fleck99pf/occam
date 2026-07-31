@@ -32,7 +32,7 @@ public:
 
 private:
     float horizon_ = 0.34f;   ///< Canvas y where sky meets ground.
-    float scroll_ = 0.35f;    ///< Grid lines per second toward the viewer.
+    float scroll_ = 0.24f;    ///< Grid lines per second toward the viewer.
 };
 
 }  // namespace occam

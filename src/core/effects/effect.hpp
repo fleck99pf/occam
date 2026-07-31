@@ -77,7 +77,11 @@ public:
         float radius = 0.08f;
 
         float duration = 0.3f;     ///< Seconds from strike to fully faded.
-        float expand = 0.0f;       ///< 0 = fixed glow, 1 = travelling wavefront.
+        /// Selects the shape, and is *not* a blend between the two: any value
+        /// above zero is a travelling wavefront, and only exactly zero is a
+        /// glow. `radius`, `thickness` and `softness` are the dials within
+        /// each shape.
+        float expand = 0.0f;
         float thickness = 0.12f;   ///< Ripple only: width of the wavefront.
 
         /// Falloff shape for a glow. 1 is linear, higher is softer-edged with a

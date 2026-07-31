@@ -7,6 +7,8 @@
     effects/circuit.hpp
     effects/fire.cpp
     effects/fire.hpp
+    effects/fireworks.cpp
+    effects/fireworks.hpp
     effects/focus.cpp
     effects/focus.hpp
     effects/life.cpp

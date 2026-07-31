@@ -30,7 +30,13 @@ void PlasmaEffect::render(Canvas& canvas, float t, float dt)
                                      * 3.14159265f);
 
             const float value = (a + b + c) / 3.0f;          // -1 .. 1
-            const float hue = 0.55f + value * 0.22f;          // cool-biased band
+
+            // Green through cyan to blue-cyan. Deliberately stops short of
+            // violet: the old band ran to 0.77 and collided with metaballs,
+            // which owns the violet-to-magenta end. Keeping green in range at
+            // all times is also what stops this reading as "the purple one"
+            // whenever the field happens to sit high.
+            const float hue = 0.42f + value * 0.15f;          // 0.27 .. 0.57
             const float brightness = 0.45f + (value * 0.5f + 0.5f) * 0.55f;
 
             const Rgb color = fromHsv(hue, 0.8f, brightness);
