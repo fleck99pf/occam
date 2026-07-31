@@ -39,6 +39,29 @@ The regression tests requiring hardware (`selftest`, `keytest`, `hotplugtest`)
 remain the more important suite -- every *serious* bug here was an integration
 bug -- but the pure logic is no longer only tested by accident.
 
+### 2a. Effects were scattered across three arbitrarily-named files -- done
+
+Effects lived in `effect.cpp` (three of them), `effects_extra.cpp` (five) and
+`effect_pong.cpp` (one), with all nine classes declared in a single 450-line
+header. "Extra" encoded no rule, so there was no answer to where the next effect
+should go, and the header's declaration order did not match the menu order --
+two mental mappings to hold at once.
+
+Now one pair of files per effect under `src/core/effects/`, with the `IEffect`
+contract alone in `effect.hpp` and shared drawing and noise helpers in
+`util.hpp`. That last part fixed a real hazard: `nextRandom` and `randomUnit`
+had been defined independently in two translation units, so changing one would
+have silently applied to only half the effects.
+
+The profile roster stays an explicit list in `profiles.cpp` rather than moving to
+self-registration. Self-registration would make adding an effect touch one file
+instead of three, but it hides the roster and makes menu order implicit -- and
+being able to see every effect and its order in one place is worth more than
+saving two lines of boilerplate.
+
+Verified by capturing `preview` output for all ten profiles before and after:
+byte-identical.
+
 ### 2. main.cpp doing too much -- done
 
 The four diagnostic harnesses moved to `src/app/diagnostics.{hpp,cpp}`.

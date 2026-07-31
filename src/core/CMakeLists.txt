@@ -1,4 +1,26 @@
 ﻿add_library(occam_core STATIC
+    effects/effect.hpp
+    effects/all.hpp
+    effects/util.cpp
+    effects/util.hpp
+    effects/circuit.cpp
+    effects/circuit.hpp
+    effects/fire.cpp
+    effects/fire.hpp
+    effects/focus.cpp
+    effects/focus.hpp
+    effects/life.cpp
+    effects/life.hpp
+    effects/metaballs.cpp
+    effects/metaballs.hpp
+    effects/off.cpp
+    effects/off.hpp
+    effects/plasma.cpp
+    effects/plasma.hpp
+    effects/pong.cpp
+    effects/pong.hpp
+    effects/vaporwave.cpp
+    effects/vaporwave.hpp
     canvas.cpp
     canvas.hpp
     color.cpp
@@ -6,10 +28,6 @@
     config.cpp
     config.hpp
     device.hpp
-    effect.cpp
-    effect.hpp
-    effect_pong.cpp
-    effects_extra.cpp
     engine.cpp
     engine.hpp
     frame_timer.cpp

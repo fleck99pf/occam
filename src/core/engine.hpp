@@ -9,7 +9,7 @@
 #include "core/canvas.hpp"
 #include "core/config.hpp"
 #include "core/device.hpp"
-#include "core/effect.hpp"
+#include "core/effects/effect.hpp"
 #include "core/frame_timer.hpp"
 
 namespace occam {

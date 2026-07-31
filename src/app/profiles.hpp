@@ -4,7 +4,7 @@
 #include <memory>
 #include <vector>
 
-#include "core/effect.hpp"
+#include "core/effects/all.hpp"
 
 namespace occam {
 

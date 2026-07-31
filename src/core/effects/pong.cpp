@@ -1,147 +1,41 @@
-// Pong. Its own translation unit because it is the only effect with real
-// simulation state and collision handling rather than a field evaluated per
-// pixel.
-//
-// The simulation runs in "along" (paddle to paddle) and "across" axes rather
-// than x and y, so one body of code serves both orientations. The canvas is
-// 32x12, so the two axes are nothing alike -- speed and paddle size are derived
-// from the field's dimensions rather than hardcoded, or vertical play would be
-// a frantic 12-cell scramble against horizontal's leisurely 32.
+#include "core/effects/pong.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-#include "core/effect.hpp"
+#include "core/effects/util.hpp"
 #include "core/layout.hpp"
 
 namespace occam {
+
 namespace {
 
-/// Top of the playfield: the keyboard's band, from the shared desk layout.
-///
-/// The game is confined to the keyboard's rows. The soundbar is a diffuse
-/// reflector and cannot render a paddle -- an edge that crisp becomes a smear --
-/// so it gets a derived signal instead, per the rule in CLAUDE.md that cellular
-/// or spatially sharp effects must summarise for the bar rather than downsample
-/// onto it.
 constexpr float kFieldTop = layout::kKeyboardTop;
-
 constexpr float kPaddleInset = 1.6f;
-/// Paddle thickness, per orientation, in cells across the along-axis.
-///
-/// Horizontal paddles are thin bars on a 32-cell axis and were losing against
-/// vertical's 11-cell-wide ones, so they are deliberately chunkier.
 constexpr float kThicknessHorizontal = 1.5f;
 constexpr float kThicknessVertical = 1.0f;
 constexpr float kBallRadius = 0.62f;
-
-/// Seconds for the ball to cross the field, whichever axis that is.
-///
-/// Expressing pace as a duration rather than cells-per-second is what keeps the
-/// two orientations feeling alike despite one having under half the run length.
 constexpr float kCrossSeconds = 3.3f;
-
-/// Paddle length as a fraction of the across-axis. Vertical gets a little more,
-/// since its paddles span the wide axis and read as thinner.
 constexpr float kPaddleFractionHorizontal = 0.24f;
 constexpr float kPaddleFractionVertical = 0.17f;
-
-/// Paddle brightness, per orientation. Vertical paddles cover roughly five
-/// times the area, so equal brightness makes them drown the ball -- the thing
-/// the eye actually needs to follow.
 constexpr float kPaddleLevelHorizontal = 0.90f;
 constexpr float kPaddleLevelVertical = 0.45f;
-
 constexpr Rgb kBallColor{240, 245, 235};
 constexpr Rgb kLowColor{120, 220, 235};
 constexpr Rgb kHighColor{255, 190, 120};
 constexpr Rgb kNetColor{40, 55, 60};
 
-unsigned nextRandom(unsigned& state)
-{
-    state = state * 1664525u + 1013904223u;
-    return state;
-}
-
-float randomUnit(unsigned& state)
-{
-    return static_cast<float>((nextRandom(state) >> 8) & 0xFFFF) / 65535.0f;
-}
-
-void addLight(Canvas& canvas, int x, int y, Rgb color, float intensity)
-{
-    if (intensity <= 0.0f || x < 0 || y < 0
-        || x >= static_cast<int>(canvas.width())
-        || y >= static_cast<int>(canvas.height()))
-        return;
-
-    Texel& dst = canvas.at(static_cast<std::size_t>(x), static_cast<std::size_t>(y));
-    dst.r = std::min(1.0f, dst.r + color.r / 255.0f * intensity);
-    dst.g = std::min(1.0f, dst.g + color.g / 255.0f * intensity);
-    dst.b = std::min(1.0f, dst.b + color.b / 255.0f * intensity);
-    dst.a = 1.0f;
-}
-
-/// Coverage of the span [lo, hi] over the unit cell starting at `cell`.
-///
-/// The whole antialiasing story: a shape contributes to a cell in proportion to
-/// how much of it the shape covers, so a ball at 4.3 lights cell 4 strongly and
-/// cell 5 faintly instead of snapping between them.
-float spanCoverage(int cell, float lo, float hi)
-{
-    const float left = std::max(lo, static_cast<float>(cell));
-    const float right = std::min(hi, static_cast<float>(cell) + 1.0f);
-    return std::max(0.0f, right - left);
-}
-
-void drawRect(Canvas& canvas, float x0, float y0, float x1, float y1,
-              Rgb color, float intensity)
-{
-    for (int y = static_cast<int>(std::floor(y0));
-         y <= static_cast<int>(std::ceil(y1)); ++y)
-    {
-        const float cy = spanCoverage(y, y0, y1);
-        if (cy <= 0.0f)
-            continue;
-        for (int x = static_cast<int>(std::floor(x0));
-             x <= static_cast<int>(std::ceil(x1)); ++x)
-            addLight(canvas, x, y, color, cy * spanCoverage(x, x0, x1) * intensity);
-    }
-}
-
-/// Add a soft point of light at a subpixel position, for trail samples.
-void addLightAt(Canvas& canvas, float cx, float cy, Rgb color, float intensity)
-{
-    for (int y = static_cast<int>(std::floor(cy - 1.0f));
-         y <= static_cast<int>(std::ceil(cy + 1.0f)); ++y)
-    {
-        for (int x = static_cast<int>(std::floor(cx - 1.0f));
-             x <= static_cast<int>(std::ceil(cx + 1.0f)); ++x)
-        {
-            const float dx = (static_cast<float>(x) + 0.5f) - cx;
-            const float dy = (static_cast<float>(y) + 0.5f) - cy;
-            const float d = std::sqrt(dx * dx + dy * dy);
-            addLight(canvas, x, y, color,
-                     std::clamp(1.0f - d, 0.0f, 1.0f) * intensity);
-        }
-    }
-}
-
+/// The ball: a soft disc, drawn on top of everything else so it stays the
+/// brightest thing on the field.
 void drawBall(Canvas& canvas, float cx, float cy, Rgb color)
 {
-    for (int y = static_cast<int>(std::floor(cy - kBallRadius - 1.0f));
-         y <= static_cast<int>(std::ceil(cy + kBallRadius + 1.0f)); ++y)
-    {
-        for (int x = static_cast<int>(std::floor(cx - kBallRadius - 1.0f));
-             x <= static_cast<int>(std::ceil(cx + kBallRadius + 1.0f)); ++x)
-        {
-            const float dx = (static_cast<float>(x) + 0.5f) - cx;
-            const float dy = (static_cast<float>(y) + 0.5f) - cy;
-            const float d = std::sqrt(dx * dx + dy * dy);
-            addLight(canvas, x, y, color,
-                     std::clamp(kBallRadius + 0.5f - d, 0.0f, 1.0f));
-        }
-    }
+    fx::addSoftPoint(canvas, cx, cy, color, 1.0f, kBallRadius + 0.5f);
+}
+
+/// One trail sample: the same soft point, dimmer.
+void addLightAt(Canvas& canvas, float cx, float cy, Rgb color, float intensity)
+{
+    fx::addSoftPoint(canvas, cx, cy, color, intensity, 1.0f);
 }
 
 }  // namespace
@@ -155,11 +49,11 @@ PongEffect::PongEffect(Orientation orientation)
 void PongEffect::serve(bool towardHigh)
 {
     ballAlong_ = 0.5f;
-    ballAcross_ = 0.35f + 0.3f * randomUnit(seed_);
+    ballAcross_ = 0.35f + 0.3f * fx::randomUnit(seed_);
 
     // Keep the across component modest so rallies stay long and legible rather
     // than pinballing off the side walls.
-    const float angle = (randomUnit(seed_) - 0.5f) * 0.9f;
+    const float angle = (fx::randomUnit(seed_) - 0.5f) * 0.9f;
     velAlong_ = towardHigh ? 1.0f : -1.0f;
     velAcross_ = angle;
 
@@ -169,8 +63,8 @@ void PongEffect::serve(bool towardHigh)
 
     // Fresh aim error each rally: sometimes a paddle is simply going to miss,
     // and a rally that never ends has no events in it.
-    lowError_ = (randomUnit(seed_) - 0.5f) * 2.4f;
-    highError_ = (randomUnit(seed_) - 0.5f) * 2.4f;
+    lowError_ = (fx::randomUnit(seed_) - 0.5f) * 2.4f;
+    highError_ = (fx::randomUnit(seed_) - 0.5f) * 2.4f;
 }
 
 void PongEffect::step(float dt, float along, float across)
@@ -299,10 +193,10 @@ void PongEffect::render(Canvas& canvas, float t, float dt)
     const auto rect = [&](float a0, float c0, float a1, float c1,
                           Rgb color, float intensity) {
         if (vertical)
-            drawRect(canvas, c0, a0 + fieldTop, c1, a1 + fieldTop,
+            fx::drawRect(canvas, c0, a0 + fieldTop, c1, a1 + fieldTop,
                      color, intensity);
         else
-            drawRect(canvas, a0, c0 + fieldTop, a1, c1 + fieldTop,
+            fx::drawRect(canvas, a0, c0 + fieldTop, a1, c1 + fieldTop,
                      color, intensity);
     };
 
@@ -377,7 +271,7 @@ void PongEffect::render(Canvas& canvas, float t, float dt)
             const float dx = ((static_cast<float>(x) + 0.5f) - ballScreenX) / width;
             const float glow = std::exp(-dx * dx * 26.0f);
             const Rgb tint = progress < 0.5f ? kLowColor : kHighColor;
-            addLight(canvas, x, y, tint,
+            fx::addLight(canvas, x, y, tint,
                      glow * depth * (0.22f + 0.30f * tension));
         }
     }
@@ -395,7 +289,7 @@ void PongEffect::render(Canvas& canvas, float t, float dt)
                     ? static_cast<float>(y) / height
                     : static_cast<float>(x) / width;
                 const float edge = lowEnd ? 1.0f - position : position;
-                addLight(canvas, x, y, color, amount * edge * edge * 0.35f);
+                fx::addLight(canvas, x, y, color, amount * edge * edge * 0.35f);
             }
         }
     };
