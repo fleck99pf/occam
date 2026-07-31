@@ -127,13 +127,33 @@ void Engine::notifyDeviceChange()
     deviceChangePending_.store(true);
 }
 
-void Engine::postKey(int virtualKey)
+bool Engine::postKey(int virtualKey, bool pressed)
 {
+    const std::size_t slot = static_cast<std::size_t>(virtualKey) & 0xFF;
+
     std::lock_guard<std::mutex> lock(inputMutex_);
+
+    if (!pressed)
+    {
+        keyHeld_[slot] = false;
+        return false;
+    }
+
+    // Auto-repeat. The driver sends a fresh make code many times a second for
+    // a held key, and only the up-to-down edge is a keypress: without this,
+    // Game of Life seeds cells continuously and any rate-limited effect spends
+    // its whole budget on one finger. Deciding it here rather than at the
+    // Raw Input handler means every input source gets the same semantics --
+    // including the mouse buttons anticipated in CLAUDE.md.
+    if (keyHeld_[slot])
+        return false;
+    keyHeld_[slot] = true;
+
     // Bounded: if the render thread is wedged, drop keys rather than grow
     // without limit. Losing a light flash is preferable to leaking memory.
     if (pendingKeys_.size() < 64)
         pendingKeys_.push_back(virtualKey);
+    return true;
 }
 
 bool Engine::resolveKey(int virtualKey, float& x, float& y) const

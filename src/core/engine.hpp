@@ -83,12 +83,19 @@ public:
     /// makes long backoff intervals acceptable in the first place.
     void notifyDeviceChange();
 
-    /// Queue a keypress. Called from the UI thread; the render thread drains it.
+    /// Report a physical key transition. Called from the UI thread; the render
+    /// thread drains the resulting keypresses.
+    ///
+    /// Callers forward every make and break they see; this decides what counts
+    /// as a keypress. Only the up-to-down edge does -- auto-repeat is filtered
+    /// here so the rule holds for every input source rather than for whichever
+    /// one remembered to implement it. Returns whether the event became a
+    /// keypress, which is only of interest to input tracing.
     ///
     /// Takes a virtual-key code only so it can be resolved to a position by
     /// whichever attached device owns that key. Nothing downstream ever sees
     /// the key again -- it becomes a coordinate immediately.
-    void postKey(int virtualKey);
+    bool postKey(int virtualKey, bool pressed);
 
     /// Hand every device back to whatever it does on its own.
     void shutdown();
@@ -137,6 +144,10 @@ private:
     /// raw-input handler must not block, so it only appends under a brief lock.
     mutable std::mutex inputMutex_;
     std::vector<int> pendingKeys_;
+
+    /// Which keys are currently held, so auto-repeat can be discarded. Held
+    /// state only -- never a history, and never identity.
+    bool keyHeld_[256] = {};
     std::atomic<bool> deviceChangePending_{false};
     std::vector<Splash> splashes_;
     bool reactiveActive_ = false;

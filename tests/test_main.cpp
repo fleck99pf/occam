@@ -1,5 +1,5 @@
-// Unit tests for the pure logic: JSON parsing, config parsing, and canvas
-// geometry. No hardware, no OpenRGB, no devices.
+// Unit tests for the pure logic: JSON parsing, config parsing, canvas geometry,
+// and keypress admission. No hardware, no OpenRGB, no devices.
 //
 // Every serious bug this project had was an integration bug, which is why the
 // hardware-driven modes in the app exist and matter more than this file. But
@@ -16,6 +16,7 @@
 
 #include "core/canvas.hpp"
 #include "core/config.hpp"
+#include "core/engine.hpp"
 #include "core/json.hpp"
 
 namespace {
@@ -238,6 +239,38 @@ void testCanvas()
     check(clamped.b == 128, "toRgb rounds mid-range");
 }
 
+/// Keypress admission: which raw key transitions become keypresses.
+///
+/// Pure logic despite living on Engine -- it touches no device. Worth testing
+/// because the rule is invisible at the call site and its failure mode is
+/// subtle: auto-repeat used to be forwarded, so a *held* key seeded Game of
+/// Life continuously and would drain a rate-limited effect's whole budget. That
+/// went unnoticed for the entire life of the reactive effects.
+void testKeyInput()
+{
+    section("key input");
+
+    occam::Engine engine{occam::Config{}};
+
+    check(engine.postKey('A', true), "first press is a keypress");
+    check(!engine.postKey('A', true), "auto-repeat of a held key is discarded");
+    check(!engine.postKey('A', true), "and stays discarded however long it repeats");
+
+    check(!engine.postKey('A', false), "a release is never itself a keypress");
+    check(engine.postKey('A', true), "pressing again after release counts");
+
+    // Held keys must not mask each other: typing while a modifier is down is
+    // the ordinary case, not an edge case.
+    check(engine.postKey('B', true), "a second key presses independently");
+    check(!engine.postKey('B', true), "and repeats independently");
+    check(!engine.postKey('A', true), "without disturbing the first key's state");
+
+    // Virtual-key codes are masked to a byte for the held-state table, so a
+    // value outside 0..255 must not index out of bounds or alias oddly.
+    check(engine.postKey(0x100 | 'C', true), "an out-of-range code is accepted");
+    check(!engine.postKey(0x100 | 'C', true), "and still deduplicates");
+}
+
 }  // namespace
 
 int main()
@@ -247,6 +280,7 @@ int main()
     testJson();
     testConfig();
     testCanvas();
+    testKeyInput();
 
     std::printf("\n%d checks, %d failure(s)\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;

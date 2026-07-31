@@ -432,15 +432,43 @@ bool TrayApp::initialise(Engine& engine, const std::string& startProfile)
     buildSwatches();
     updateIcon();
 
+    // Explorer sends this when it creates the taskbar: once at logon, and
+    // again every time it restarts. Both matter here. We start from a logon
+    // Scheduled Task, which can easily win the race against the shell -- and
+    // an Explorer restart otherwise destroys the icon permanently, leaving the
+    // process running with no way to reach it.
+    taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
+
+    // The task runs with highest privileges, so this window is high integrity
+    // while Explorer is medium. UIPI drops the broadcast on the floor unless
+    // it is allowed through explicitly -- which makes this failure specific to
+    // the installed configuration and invisible when running unelevated.
+    if (taskbarCreated_ != 0)
+        ChangeWindowMessageFilterEx(static_cast<HWND>(hwnd_), taskbarCreated_,
+                                    MSGFLT_ALLOW, nullptr);
+
+    addIcon();
+
+    startEngineThread();
+    return true;
+}
+
+void TrayApp::addIcon()
+{
+    if (hwnd_ == nullptr)
+        return;
+
     NOTIFYICONDATAW data = makeNotifyData(static_cast<HWND>(hwnd_));
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     data.uCallbackMessage = WM_TRAY;
     data.hIcon = static_cast<HICON>(icon_);
-    wcscpy_s(data.szTip, L"occam");
-    iconAdded_ = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
+    const std::string tip = std::string("occam - ") + profiles()[activeProfile_].label;
+    MultiByteToWideChar(CP_UTF8, 0, tip.c_str(), -1, data.szTip, 128);
 
-    startEngineThread();
-    return true;
+    // NIM_ADD fails if the icon is somehow still registered; removing first
+    // makes re-adding after a shell restart reliable rather than a coin toss.
+    Shell_NotifyIconW(NIM_DELETE, &data);
+    iconAdded_ = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
 }
 
 void TrayApp::buildSwatches()
@@ -734,6 +762,15 @@ void TrayApp::showMenu()
 long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
                                  long long lparam)
 {
+    // Registered messages have no compile-time value, so they cannot be a
+    // switch case.
+    if (msg == taskbarCreated_ && taskbarCreated_ != 0)
+    {
+        iconAdded_ = false;
+        addIcon();
+        return 0;
+    }
+
     switch (msg)
     {
     case WM_TRAY:
@@ -787,12 +824,12 @@ long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
         if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_INPUT,
                             &raw, &size, sizeof(RAWINPUTHEADER))
             != static_cast<UINT>(-1)
-            && raw.header.dwType == RIM_TYPEKEYBOARD
-            && (raw.data.keyboard.Flags & RI_KEY_BREAK) == 0)
+            && raw.header.dwType == RIM_TYPEKEYBOARD)
         {
-            // Key-down only. The virtual-key code becomes a canvas coordinate
-            // immediately and is never recorded, mapped to a character, or
-            // retained -- we want "a key here, now", nothing more.
+            // Key-up is read only to clear the held-key flag below; nothing
+            // downstream ever hears about it. The virtual-key code becomes a
+            // canvas coordinate immediately and is never recorded, mapped to a
+            // character, or retained -- we want "a key here, now", nothing more.
             // Raw Input reports the *generic* VK_SHIFT / VK_CONTROL / VK_MENU
             // rather than the left/right variants, so a bare lookup misses
             // every modifier. Resolve the side from the scan code and the E0
@@ -815,13 +852,20 @@ long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
                 break;
             }
 
-            if (engine_ != nullptr)
-                engine_->postKey(vkey);
+            // Forward the transition and decide nothing: what counts as a
+            // keypress -- notably whether an auto-repeat does -- belongs to the
+            // engine, so that every input source shares one answer rather than
+            // each remembering to implement the same rule.
+            const bool isBreak = (raw.data.keyboard.Flags & RI_KEY_BREAK) != 0;
+            const bool becameKeypress =
+                engine_ != nullptr && engine_->postKey(vkey, !isBreak);
 
-            if (traceInput_)
+            if (becameKeypress && traceInput_)
             {
                 // A count, never identity. This answers "are keypresses
                 // reaching the engine at all" without recording what was typed.
+                // Counted on what the engine accepted, so it does not inflate
+                // with repeats.
                 std::printf("[input] keypress reached the engine (%llu total)\n",
                             static_cast<unsigned long long>(++keysSeen_));
                 std::fflush(stdout);

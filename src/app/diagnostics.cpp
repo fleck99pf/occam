@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -106,7 +107,14 @@ int keyTest(Engine& engine)
 
         if (withKeys)
             for (int vk : {'A', 'S', 'D', 'F', 'J', 'K'})
-                engine.postKey(vk);
+            {
+                // Release each key straight after pressing it. The engine now
+                // discards a make code for a key it already believes is held,
+                // so leaving these down would silently suppress every later
+                // round of this measurement.
+                engine.postKey(vk, true);
+                engine.postKey(vk, false);
+            }
 
         std::vector<int> peak(engine.deviceCount(), 0);
         for (int step = 0; step < 8; ++step)
@@ -175,12 +183,20 @@ int effectStat(float seconds)
     Canvas canvas(32, 12);
     const float dt = 1.0f / 30.0f;
 
-    std::printf("  %-14s %8s %8s %8s %8s\n",
-                "profile", "mean", "peak", "cover%", "dark%");
+    std::printf("  %-14s %8s %8s %8s %8s %8s %6s\n",
+                "profile", "mean", "peak", "cover%", "dark%", "motion", "sat");
 
     for (const auto& profile : profiles())
     {
         auto effect = profile.create();
+        // Motion: mean absolute change per cell between consecutive frames.
+        // "Interesting, not distracting" is the whole design constraint for
+        // these profiles, and until now nothing measured the distracting half.
+        Canvas previous(32, 12);
+        bool havePrevious = false;
+        float motionSum = 0.0f;
+        float satSum = 0.0f;
+        long satCells = 0;
         float meanSum = 0.0f;
         float peak = 0.0f;
         float coverSum = 0.0f;
@@ -201,9 +217,43 @@ int effectStat(float seconds)
                     total += v;
                     if (v > 0.30f)
                         ++covered;
+
+                    // Saturation of the lit cells only -- additive effects wash
+                    // out to white by clipping every channel, which brightness
+                    // alone cannot show.
+                    //
+                    // Gated on the strongest channel rather than on `covered`.
+                    // Coverage averages R,G,B, so a fully saturated red peaks
+                    // at 0.33 and can barely pass its threshold while anything
+                    // near-white sails through -- gating saturation on that
+                    // measures the washed-out cells and calls it the average.
+                    const float high = std::max({c.r, c.g, c.b});
+                    const float low = std::min({c.r, c.g, c.b});
+                    if (high > 0.35f)
+                    {
+                        satSum += (high - low) / high;
+                        ++satCells;
+                    }
                     peak = std::max(peak, v);
                 }
             }
+            if (havePrevious)
+            {
+                float delta = 0.0f;
+                for (std::size_t y = 0; y < canvas.height(); ++y)
+                    for (std::size_t x = 0; x < canvas.width(); ++x)
+                    {
+                        const Texel& a = canvas.at(x, y);
+                        const Texel& b = previous.at(x, y);
+                        delta += std::fabs(a.r - b.r) + std::fabs(a.g - b.g)
+                               + std::fabs(a.b - b.b);
+                    }
+                motionSum += delta
+                    / static_cast<float>(canvas.width() * canvas.height() * 3);
+            }
+            previous = canvas;
+            havePrevious = true;
+
             const float cells =
                 static_cast<float>(canvas.width() * canvas.height());
             const float mean = total / cells;
@@ -214,9 +264,12 @@ int effectStat(float seconds)
             ++frames;
         }
 
-        std::printf("  %-14s %8.3f %8.3f %7.1f%% %7.1f%%\n", profile.id,
+        std::printf("  %-14s %8.3f %8.3f %7.1f%% %7.1f%% %8.4f %6.2f\n", profile.id,
                     meanSum / frames, peak, 100.0f * coverSum / frames,
-                    100.0f * darkFrames / frames);
+                    100.0f * darkFrames / frames,
+                    frames > 1 ? motionSum / static_cast<float>(frames - 1)
+                               : 0.0f,
+                    satCells > 0 ? satSum / static_cast<float>(satCells) : 0.0f);
     }
     return 0;
 }

@@ -50,6 +50,10 @@ private:
     /// touching any devices, so the two never contend for the same handles.
     void restartSelf();
     void updateIcon();
+
+    /// Add (or re-add) the notification icon. Idempotent, so it can be called
+    /// again whenever Explorer recreates the taskbar.
+    void addIcon();
     void buildSwatches();
     void onDeviceChange();
 
@@ -75,6 +79,11 @@ private:
     void* titleIcon_ = nullptr;
     void* singleInstanceMutex_ = nullptr;
     bool iconAdded_ = false;
+
+    /// Explorer's "TaskbarCreated" broadcast, resolved at startup. Sent when
+    /// the shell creates the taskbar -- at logon, and again after Explorer
+    /// restarts. Without re-adding on this, the icon is gone for good.
+    unsigned taskbarCreated_ = 0;
     bool traceInput_ = false;
 
     /// Whether each OpenRGB-backed device was on the USB bus last time we
