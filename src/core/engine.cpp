@@ -151,8 +151,12 @@ bool Engine::postKey(int virtualKey, bool pressed)
 
     // Bounded: if the render thread is wedged, drop keys rather than grow
     // without limit. Losing a light flash is preferable to leaking memory.
-    if (pendingKeys_.size() < 64)
-        pendingKeys_.push_back(virtualKey);
+    // Report the drop rather than claiming a keypress that never queued -- the
+    // held flag above still stands, since the key genuinely is down.
+    if (pendingKeys_.size() >= 64)
+        return false;
+
+    pendingKeys_.push_back(virtualKey);
     return true;
 }
 

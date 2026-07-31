@@ -145,11 +145,17 @@ std::string setupOutput()
 
     // %LOCALAPPDATA% rather than %PROGRAMDATA%: per-user and reliably writable
     // even when running unelevated.
-    // GetEnvironmentVariableA rather than getenv: this is a Windows-only
-    // binary already calling Win32 here, and the CRT function is deprecated on
-    // MSVC, which was the build's only warning at /W4.
+    // GetEnvironmentVariableA rather than getenv: this is a Windows-only binary
+    // already calling Win32 here, and the CRT function is deprecated on MSVC.
+    //
+    // Both bounds matter. The call returns 0 only when the variable is absent;
+    // when the buffer is too small it returns the size it *wanted* and leaves
+    // the buffer undefined, so testing for 0 alone would accept a garbage path
+    // and plant the log directory at the root of the drive.
     char localAppData[MAX_PATH] = {};
-    if (GetEnvironmentVariableA("LOCALAPPDATA", localAppData, MAX_PATH) == 0)
+    const DWORD length =
+        GetEnvironmentVariableA("LOCALAPPDATA", localAppData, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH)
         return {};
 
     const std::string directory = std::string(localAppData) + "\\occam";
