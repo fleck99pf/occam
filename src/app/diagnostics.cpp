@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/canvas.hpp"
+#include "core/layout.hpp"
 #include "profiles.hpp"
 
 namespace occam::diagnostics {
@@ -368,6 +369,37 @@ int previewEffect(const char* profileId, float atTime)
         for (std::size_t x = 0; x < canvas.width(); ++x)
         {
             const Texel& c = canvas.at(x, y);
+            const float v = std::min(1.0f, (c.r + c.g + c.b) / 3.0f * 2.0f);
+            std::printf("%c", ramp[static_cast<int>(v * 9.0f)]);
+        }
+        std::printf("|\n");
+    }
+
+    // The canvas is not what reaches the LEDs. The Ornata is a 6x22 matrix
+    // point-sampled from a 32x12 canvas, so one key spans roughly 1.45 by 1.3
+    // canvas cells: a feature smaller than that can fall between two keys and
+    // effectively disappear, or blur across several. Judging an effect from the
+    // canvas alone hid exactly that -- a starfield that read clearly here
+    // arrived at the keyboard as an even glow with no stars in it.
+    constexpr int kKeyRows = 6;
+    constexpr int kKeyCols = 22;
+
+    std::printf("\n  as the keyboard samples it (%dx%d keys)\n\n",
+                kKeyCols, kKeyRows);
+    for (int row = 0; row < kKeyRows; ++row)
+    {
+        std::printf("     |");
+        for (int col = 0; col < kKeyCols; ++col)
+        {
+            const float gx = (static_cast<float>(col) + 0.5f)
+                           / static_cast<float>(kKeyCols);
+            const float gy = (static_cast<float>(row) + 0.5f)
+                           / static_cast<float>(kKeyRows);
+            const Texel c = canvas.sample(
+                layout::kKeyboard.x0
+                    + gx * (layout::kKeyboard.x1 - layout::kKeyboard.x0),
+                layout::kKeyboard.y0
+                    + gy * (layout::kKeyboard.y1 - layout::kKeyboard.y0));
             const float v = std::min(1.0f, (c.r + c.g + c.b) / 3.0f * 2.0f);
             std::printf("%c", ramp[static_cast<int>(v * 9.0f)]);
         }
