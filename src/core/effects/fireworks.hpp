@@ -10,9 +10,9 @@ namespace occam {
 /// the bottom edge, so "the ground" is off-camera and every device shows only
 /// the part of the scene it can actually render:
 ///
-///   - The keyboard is the crisp window: cloud, moon and the bursts themselves.
-///   - The soundbar samples y 0..0.55, so it catches the cloud and the moon's
-///     glow -- but a burst below 0.55 is invisible to it and one above is
+///   - The keyboard is the crisp window: cloud and the bursts themselves.
+///   - The soundbar samples y 0..0.55, so it catches the cloud and owns the
+///     moon outright -- but a burst below 0.55 is invisible to it and one above is
 ///     averaged down to almost nothing. It therefore gets a *derived* flash
 ///     painted into y < 0.35, which nothing else samples (CLAUDE.md: devices
 ///     without a matrix take a derived signal, not a downsample).
@@ -147,9 +147,18 @@ private:
     /// top edge at 0.35 so bilinear sampling cannot bleed the flash into it.
     float skyTop_ = 0.32f;
 
+    /// Sits in the sky strip, clear of the keyboard entirely -- it belongs to
+    /// the soundbar, where a fixed bright point at one column is exactly what a
+    /// diffuse horizontal wash can render. On the keyboard it was simply the
+    /// brightest thing on the board at all times, competing with the bursts.
+    ///
+    /// The size is bounded by that choice rather than chosen freely: the disc
+    /// is round in cell space, so it stands `moonRadius_ * aspect` tall, and
+    /// the sky is only 0.35 of the canvas. Much larger and it reaches back down
+    /// into the keyboard's top row.
     float moonX_ = 0.72f;
-    float moonY_ = 0.47f;
-    float moonRadius_ = 0.075f;
+    float moonY_ = 0.16f;
+    float moonRadius_ = 0.06f;
 
     /// Autonomous launches, but only once the keyboard is genuinely idle --
     /// not merely between keystrokes. Fireworks going off while you are
