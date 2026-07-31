@@ -9,33 +9,6 @@
 namespace occam {
 namespace {
 
-/// Smoothed lattice noise. `hashNoise` alone is per-cell white noise, which at
-/// 32x12 looks like static rather than weather; interpolating it is what turns
-/// it into cloud.
-float valueNoise(float x, float y, int seed)
-{
-    const float xi = std::floor(x);
-    const float yi = std::floor(y);
-    const float xf = x - xi;
-    const float yf = y - yi;
-
-    // Smoothstep the interpolant so cell boundaries do not show as creases.
-    const float u = xf * xf * (3.0f - 2.0f * xf);
-    const float v = yf * yf * (3.0f - 2.0f * yf);
-
-    const int ix = static_cast<int>(xi);
-    const int iy = static_cast<int>(yi);
-
-    const float a = fx::hashNoise(ix, iy, seed);
-    const float b = fx::hashNoise(ix + 1, iy, seed);
-    const float c = fx::hashNoise(ix, iy + 1, seed);
-    const float d = fx::hashNoise(ix + 1, iy + 1, seed);
-
-    const float top = a + (b - a) * u;
-    const float bottom = c + (d - c) * u;
-    return top + (bottom - top) * v;
-}
-
 /// A saturated colour at a random hue. Random RGB reads muddy -- picking a hue
 /// and keeping saturation high is what makes a shell look like a firework
 /// rather than like a dimmed bulb.
@@ -51,18 +24,75 @@ Rgb randomShellColor(unsigned& state)
 
 }  // namespace
 
-float FireworksEffect::cloudAt(float fx_, float fy_, float t) const
+FireworksEffect::FireworksEffect()
 {
-    // Three octaves drifting at different rates, so the cloud deforms as it
-    // travels instead of sliding past as a rigid pattern.
-    float value = valueNoise(fx_ * 3.0f + t * 0.013f, fy_ * 2.2f, 11) * 0.62f;
-    value += valueNoise(fx_ * 6.5f + t * 0.024f, fy_ * 4.5f, 23) * 0.26f;
-    value += valueNoise(fx_ * 13.0f + t * 0.040f, fy_ * 9.0f, 37) * 0.12f;
+    unsigned seed = 0x5BD1E995u;
 
-    // Bias toward clear sky: patchy cloud reads as weather, an even wash reads
-    // as fog and would flatten the whole profile. The threshold sets how much
-    // of the sky is covered; the tint below sets how bright it gets.
-    return std::clamp((value - 0.43f) * 2.0f, 0.0f, 1.0f);
+    // Distance measured the way the grid sees it: dividing by the aspect makes
+    // "far apart" mean the same in both axes, since the canvas is far wider
+    // than it is tall. Same correction the moon and the burst spray use.
+    const auto separation = [this](float ax, float ay, float bx, float by) {
+        const float dx = ax - bx;
+        const float dy = (ay - by) / aspect_;
+        return dx * dx + dy * dy;
+    };
+
+    for (int i = 0; i < kStarCount; ++i)
+    {
+        Star& star = stars_[i];
+
+        // Best-candidate sampling: propose several positions and keep whichever
+        // sits furthest from every star already placed.
+        //
+        // Uniform random placement clusters -- that is what random *is*, not a
+        // flaw in the draw -- and at this scale a cluster is not a constellation
+        // but a single smear, because neighbouring stars are already within a
+        // key of each other. This spreads them without the failure mode of
+        // rejection sampling, which can run out of room and place nothing.
+        float bestX = fx::randomUnit(seed);
+        float bestY = fx::randomUnit(seed);
+
+        if (i > 0)
+        {
+            float bestScore = -1.0f;
+            for (int attempt = 0; attempt < 24; ++attempt)
+            {
+                const float cx = fx::randomUnit(seed);
+                const float cy = fx::randomUnit(seed);
+
+                // The moon counts as an occupant: starlight next to it is
+                // washed out anyway, so placing one there wastes a star.
+                float nearest = separation(cx, cy, moonX_, moonY_);
+                for (int j = 0; j < i; ++j)
+                    nearest = std::min(nearest,
+                                       separation(cx, cy, stars_[j].x, stars_[j].y));
+
+                if (nearest > bestScore)
+                {
+                    bestScore = nearest;
+                    bestX = cx;
+                    bestY = cy;
+                }
+            }
+        }
+
+        star.x = bestX;
+        star.y = bestY;
+
+        // A few bright ones among many faint: an evenly-lit field reads as
+        // noise, where a range reads as depth.
+        const float rank = fx::randomUnit(seed);
+        star.brightness = 0.26f + rank * rank * 0.52f;
+
+        // Slow enough to notice only if you look for it. This runs on a work
+        // machine; a twinkling keyboard in peripheral vision is the exact
+        // distraction the profiles are meant to avoid.
+        star.rate = 0.18f + fx::randomUnit(seed) * 0.35f;
+        star.phase = fx::randomUnit(seed) * 6.2831853f;
+
+        star.color = fx::randomUnit(seed) < 0.25f ? Rgb{255, 226, 190}
+                                                  : Rgb{205, 220, 255};
+    }
 }
 
 bool FireworksEffect::launchShell(float keyX, float keyY)
@@ -269,33 +299,48 @@ void FireworksEffect::render(Canvas& canvas, float t, float dt)
     const float width = static_cast<float>(canvas.width());
     const float height = static_cast<float>(canvas.height());
 
+    // Clear night. Cloud used to fill this role and has been removed: it is
+    // diffuse by construction, so on the keyboard -- the one device that can
+    // render something crisp -- it only ever arrived as an even glow. Stars use
+    // that crispness instead, and the flat floor keeps every key faintly lit so
+    // the board reads as night rather than as switched off.
+    canvas.clear(fx::fromRgb(Rgb{6, 8, 18}));
+
     for (std::size_t py = 0; py < canvas.height(); ++py)
     {
         const float fy = (static_cast<float>(py) + 0.5f) / height;
         for (std::size_t px = 0; px < canvas.width(); ++px)
         {
             const float fxn = (static_cast<float>(px) + 0.5f) / width;
-            const float cloud = cloudAt(fxn, fy, t);
 
-            // Cloud has to stay well under the bursts: it is the backdrop, and
-            // anything bright enough to notice on its own competes with them.
-            Texel sky = fx::mix(fx::fromRgb(Rgb{3, 4, 11}),
-                                fx::fromRgb(Rgb{22, 26, 44}), cloud);
-
-            // Moon, occluded by whatever cloud drifts in front of it.
             const float dx = fxn - moonX_;
             const float dy = (fy - moonY_) / aspect_;
             const float d = std::sqrt(dx * dx + dy * dy);
-            if (d < moonRadius_)
-            {
-                const float disc =
-                    std::pow(1.0f - d / moonRadius_, 0.55f) * (1.0f - cloud * 0.65f);
-                sky = fx::mix(sky, fx::fromRgb(Rgb{225, 230, 245}),
-                              std::clamp(disc, 0.0f, 1.0f));
-            }
+            if (d >= moonRadius_)
+                continue;
 
-            canvas.at(px, py) = sky;
+            const float disc = std::pow(1.0f - d / moonRadius_, 0.55f);
+            canvas.at(px, py) = fx::mix(canvas.at(px, py),
+                                        fx::fromRgb(Rgb{225, 230, 245}),
+                                        std::clamp(disc, 0.0f, 1.0f));
         }
+    }
+
+    // Stars go over the sky but under everything else, so a burst drowns them
+    // out rather than fighting them.
+    //
+    // The radius is set by the *keyboard's* grid, not by taste. One key spans
+    // roughly 1.45 by 1.3 canvas cells and is point-sampled bilinearly, so a
+    // star smaller than that lands between keys and smears into a general
+    // brightening with no star visible anywhere -- which is exactly what the
+    // first attempt did at radius 0.85.
+    for (const Star& star : stars_)
+    {
+        const float twinkle =
+            0.82f + 0.18f * std::sin(t * star.rate + star.phase);
+
+        fx::addSoftPoint(canvas, star.x * width, star.y * height, star.color,
+                         star.brightness * twinkle, 1.2f);
     }
 
     // --- Soundbar's derived flash ---------------------------------------

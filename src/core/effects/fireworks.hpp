@@ -4,26 +4,30 @@
 
 namespace occam {
 
-/// Night sky with drifting cloud and a fixed moon; keypresses launch shells.
+/// Starfield with a fixed moon; keypresses launch shells that burst over it.
 ///
 /// The whole canvas is sky rather than sky-over-ground. Shells rise from below
 /// the bottom edge, so "the ground" is off-camera and every device shows only
 /// the part of the scene it can actually render:
 ///
-///   - The keyboard is the crisp window: cloud and the bursts themselves.
-///   - The soundbar samples y 0..0.55, so it catches the cloud and owns the
-///     moon outright -- but a burst below 0.55 is invisible to it and one above is
-///     averaged down to almost nothing. It therefore gets a *derived* flash
-///     painted into y < 0.35, which nothing else samples (CLAUDE.md: devices
-///     without a matrix take a derived signal, not a downsample).
-///   - The mouse sees the lower right of the field, so cloud gives it a resting
-///     tint and nearby bursts light it.
+///   - The keyboard is the crisp window: the stars and the bursts themselves.
+///   - The soundbar samples y 0..0.55, so it owns the moon outright -- but a
+///     burst below 0.55 is invisible to it and one above is averaged down to
+///     almost nothing. It therefore gets a *derived* flash painted into
+///     y < 0.35, which nothing else samples (CLAUDE.md: devices without a
+///     matrix take a derived signal, not a downsample).
+///   - The mouse sees the lower right of the field, so the sky floor gives it a
+///     resting tint and nearby bursts light it.
 ///
-/// Cloud is what makes this work as an ambient profile at all: without it the
-/// idle state is an unlit keyboard, which reads as broken rather than as calm.
+/// Drifting cloud filled the idle state first and was removed. Cloud is diffuse
+/// by construction, so on the keyboard -- the one device here that can render
+/// anything crisp -- it only ever arrived as an even glow, spending that
+/// device's single advantage on the thing it is worst at. Stars use it instead.
 class FireworksEffect final : public IEffect
 {
 public:
+    FireworksEffect();
+
     const char* name() const override { return "fireworks"; }
     void render(Canvas& canvas, float t, float dt) override;
     void onInput(const InputEvent& event) override;
@@ -74,6 +78,24 @@ private:
         Rgb color{255, 255, 255};
     };
 
+    /// A fixed point of starlight.
+    ///
+    /// The keyboard is the only device that can render something small and
+    /// crisp, so this is what it gets: many dim points rather than one bright
+    /// object. Two constraints shape them, both from the hardware rather than
+    /// from taste -- a star must be at least a key wide or bilinear sampling
+    /// smears it into a general brightening, and stars must be held apart or
+    /// neighbours merge into a single blob at this density.
+    struct Star
+    {
+        float x = 0.0f;
+        float y = 0.0f;
+        float brightness = 0.0f;
+        float rate = 0.0f;    ///< Twinkle speed, deliberately slow.
+        float phase = 0.0f;
+        Rgb color{255, 255, 255};
+    };
+
     /// A flash painted into the soundbar's private strip of canvas.
     struct Flash
     {
@@ -91,16 +113,21 @@ private:
 
     void burstShell(const Shell& shell);
     void addFlash(float x, Rgb color, float gain, float life);
-    float cloudAt(float fx, float fy, float t) const;
 
     // Fixed pools: the animation hot path must not allocate (CLAUDE.md).
     static constexpr int kMaxShells = 5;
     static constexpr int kMaxParticles = 120;
     static constexpr int kMaxFlashes = 6;
+    static constexpr int kStarCount = 18;
 
     Shell shells_[kMaxShells]{};
     Particle particles_[kMaxParticles]{};
     Flash flashes_[kMaxFlashes]{};
+
+    /// Fixed at construction, not per frame: a sky whose stars reshuffle is a
+    /// sky nobody believes, and the same reasoning keeps the circuit traces
+    /// identical between runs.
+    Star stars_[kStarCount]{};
 
     unsigned random_ = 0x9E3779B9u;
 
