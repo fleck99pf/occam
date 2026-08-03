@@ -61,7 +61,8 @@ private:
     /// while suspended, so OpenRGB's handles go stale with no absent->present
     /// transition for us to notice, and the restart has to be unconditional.
     void onResume();
-    void restartOpenRgbAsync(const char* reason);
+    /// `force` skips the rate limit, for a restart a person asked for.
+    void restartOpenRgbAsync(const char* reason, bool force = false);
 
     /// Whether every OpenRGB-backed device that is physically present has
     /// actually been claimed by OpenRGB.

@@ -22,9 +22,15 @@ namespace {
 constexpr wchar_t kWindowClass[] = L"OccamTrayWindow";
 constexpr wchar_t kMutexName[] = L"Local\\OccamSingleInstance";
 constexpr UINT WM_TRAY = WM_APP + 1;
+
+/// Posted by the restart thread when its sequence finishes, so the balloon is
+/// raised on the UI thread rather than from a detached worker.
+constexpr UINT WM_RESTART_DONE = WM_APP + 2;
+
 constexpr UINT kMenuBase = 1000;
 constexpr UINT kMenuExit = 900;
 constexpr UINT kMenuRestart = 901;
+constexpr UINT kMenuRestartOpenRgb = 902;
 
 /// Build the tray icon: the RGB aperture ring, with the active profile's colour
 /// as a swatch at its centre.
@@ -620,12 +626,12 @@ void TrayApp::onResume()
     }
 }
 
-void TrayApp::restartOpenRgbAsync(const char* reason)
+void TrayApp::restartOpenRgbAsync(const char* reason, bool force)
 {
     // Throttle hard. A restart takes seconds and drops all OpenRGB lighting
     // while it runs, and a device that bounces must not put us in a loop.
     const auto now = std::chrono::steady_clock::now();
-    if (lastServiceRestart_.time_since_epoch().count() != 0
+    if (!force && lastServiceRestart_.time_since_epoch().count() != 0
         && now - lastServiceRestart_ < std::chrono::seconds(30))
     {
         std::printf("[openrgb] %s, but a restart ran recently; skipping\n", reason);
@@ -644,7 +650,7 @@ void TrayApp::restartOpenRgbAsync(const char* reason)
     // Off the message thread: this blocks for seconds, and a stalled message
     // loop means a frozen tray icon and a system that thinks we have hung.
     const std::string why = reason;
-    std::thread([this, why] {
+    std::thread([this, why, force] {
         // Let the bus settle first. "Present on USB" is not "ready to be
         // claimed": a KVM switch brings the composite device, its interfaces
         // and its HID collections up in stages over a second or more. The
@@ -668,6 +674,7 @@ void TrayApp::restartOpenRgbAsync(const char* reason)
         // lose the race on a slower device or a busier machine, and without
         // checking, the failure is silent and permanent.
         constexpr int kMaxAttempts = 3;
+        bool ok = false;
         for (int attempt = 1; attempt <= kMaxAttempts; ++attempt)
         {
             std::printf("[openrgb] %s; restarting the service (attempt %d/%d)\n",
@@ -701,6 +708,7 @@ void TrayApp::restartOpenRgbAsync(const char* reason)
             {
                 std::printf("[openrgb] service restarted; all present devices claimed\n");
                 std::fflush(stdout);
+                ok = true;
                 break;
             }
 
@@ -713,6 +721,14 @@ void TrayApp::restartOpenRgbAsync(const char* reason)
         }
 
         restartInFlight_.store(false);
+
+        // Worth interrupting for only when the user asked, or when it failed.
+        // A silent failure is what let the 2026-08-03 outage run for 41
+        // minutes; a balloon on every successful KVM switch would be its own
+        // nuisance.
+        if (hwnd_ != nullptr && (force || !ok))
+            PostMessageW(static_cast<HWND>(hwnd_), WM_RESTART_DONE,
+                         ok ? 1u : 0u, 0);
     }).detach();
 }
 
@@ -845,7 +861,24 @@ void TrayApp::showMenu()
         }
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kMenuRestart, L"Restart");
+
+    // The manual counterpart to the automatic recovery. That recovery can still
+    // lose its race on a slow enumeration, and when it does the only remedy is
+    // restarting the service -- which otherwise means an elevated prompt and
+    // knowing that is the remedy at all.
+    //
+    // Greyed rather than hidden when we cannot control the service: the item
+    // being visible but unavailable says the capability exists and this process
+    // lacks the privilege, where hiding it would just look like it is missing.
+    AppendMenuW(menu,
+                MF_STRING | (serviceControllable_ ? 0 : (MF_DISABLED | MF_GRAYED)),
+                kMenuRestartOpenRgb,
+                serviceControllable_ ? L"Restart OpenRGB service"
+                                     : L"Restart OpenRGB service (needs elevation)");
+
+    // Named rather than just "Restart" now that two different things can be
+    // restarted from this menu.
+    AppendMenuW(menu, MF_STRING, kMenuRestart, L"Restart occam");
     AppendMenuW(menu, MF_STRING, kMenuExit, L"Exit");
 
     POINT cursor{};
@@ -874,6 +907,24 @@ long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
 
     switch (msg)
     {
+    case WM_RESTART_DONE:
+    {
+        if (!iconAdded_ || hwnd_ == nullptr)
+            return 0;
+
+        const bool ok = wparam != 0;
+        NOTIFYICONDATAW data = makeNotifyData(static_cast<HWND>(hwnd_));
+        data.uFlags = NIF_INFO;
+        wcscpy_s(data.szInfoTitle, L"occam");
+        wcscpy_s(data.szInfo,
+                 ok ? L"OpenRGB restarted. Every connected device was claimed."
+                    : L"OpenRGB restarted, but a connected device was not "
+                      L"claimed. Try again, or restart the service by hand.");
+        data.dwInfoFlags = ok ? NIIF_INFO : NIIF_WARNING;
+        Shell_NotifyIconW(NIM_MODIFY, &data);
+        return 0;
+    }
+
     case WM_TRAY:
         if (LOWORD(lparam) == WM_RBUTTONUP || LOWORD(lparam) == WM_CONTEXTMENU
             || LOWORD(lparam) == WM_LBUTTONUP)
@@ -892,6 +943,14 @@ long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
         else if (id == kMenuRestart)
         {
             restartSelf();
+        }
+        else if (id == kMenuRestartOpenRgb)
+        {
+            // Forced: the throttle exists to stop a bouncing device causing a
+            // restart loop, and someone choosing this from the menu is neither
+            // a bounce nor a loop. Declining their request because an automatic
+            // restart happened recently would look simply broken.
+            restartOpenRgbAsync("requested from the tray", true);
         }
         else if (id >= kMenuBase && id < kMenuBase + profiles().size())
         {
