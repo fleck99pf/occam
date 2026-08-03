@@ -510,10 +510,51 @@ void TrayApp::updateIcon()
         DestroyIcon(previous);
 }
 
+bool TrayApp::openRgbDevicesClaimed() const
+{
+    if (engine_ == nullptr)
+        return true;
+
+    // The two devices OpenRGB drives for us, with the PID that says whether the
+    // hardware is actually here. The soundbar is deliberately absent: we drive
+    // it over HID ourselves, so its state says nothing about OpenRGB.
+    struct Expected
+    {
+        const char* id;
+        std::uint16_t pid;
+    };
+    static constexpr Expected kExpected[] = {
+        {"ornata_v2", 0x025D},
+        {"basilisk_v3", 0x0099},
+    };
+
+    for (const Expected& expected : kExpected)
+    {
+        for (std::size_t i = 0; i < engine_->deviceCount(); ++i)
+        {
+            const DeviceSlot& slot = engine_->slot(i);
+            if (slot.config.id != expected.id || !slot.config.enabled)
+                continue;
+
+            // Not plugged in is not a fault. Switched away on the KVM is the
+            // ordinary state here, and counting it as failure would restart
+            // the service in a loop for as long as the machine sat unused.
+            if (hid::enumerate(0x1532, expected.pid).empty())
+                continue;
+
+            if (!slot.device->available())
+                return false;
+        }
+    }
+    return true;
+}
+
 void TrayApp::onDeviceChange()
 {
     if (engine_ == nullptr)
         return;
+
+    deviceChangeSeq_.fetch_add(1);
 
     // Always let the engine re-check; that part is cheap and covers the
     // soundbar, which we drive ourselves and which recovers on its own.
@@ -593,25 +634,85 @@ void TrayApp::restartOpenRgbAsync(const char* reason)
     }
     lastServiceRestart_ = now;
 
+    if (restartInFlight_.exchange(true))
+    {
+        std::printf("[openrgb] %s, but a restart is already in progress\n", reason);
+        std::fflush(stdout);
+        return;
+    }
+
     // Off the message thread: this blocks for seconds, and a stalled message
     // loop means a frozen tray icon and a system that thinks we have hung.
     const std::string why = reason;
     std::thread([this, why] {
-        std::printf("[openrgb] %s; restarting the service\n", why.c_str());
-        std::fflush(stdout);
+        // Let the bus settle first. "Present on USB" is not "ready to be
+        // claimed": a KVM switch brings the composite device, its interfaces
+        // and its HID collections up in stages over a second or more. The
+        // original code restarted on the first notification, which raced the
+        // tail of that -- and because OpenRGB detects hardware once at startup
+        // and never again, a service that comes up too early is *permanently*
+        // missing the device. Observed 2026-08-03: the mouse was claimed, the
+        // keyboard was not, and lighting stayed dead for 41 minutes.
+        unsigned seen = deviceChangeSeq_.load();
+        for (int quiet = 0; quiet < 12; ++quiet)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(700));
+            const unsigned now = deviceChangeSeq_.load();
+            if (now == seen)
+                break;
+            seen = now;
+        }
 
-        std::string error;
-        if (!openrgb_service::restart(error))
-            std::printf("[openrgb] restart failed: %s\n", error.c_str());
-        else
-            std::printf("[openrgb] service restarted\n");
-        std::fflush(stdout);
+        // Restart, then confirm it worked, and try again if it did not.
+        // Verification is the part that makes this converge: any restart can
+        // lose the race on a slower device or a busier machine, and without
+        // checking, the failure is silent and permanent.
+        constexpr int kMaxAttempts = 3;
+        for (int attempt = 1; attempt <= kMaxAttempts; ++attempt)
+        {
+            std::printf("[openrgb] %s; restarting the service (attempt %d/%d)\n",
+                        why.c_str(), attempt, kMaxAttempts);
+            std::fflush(stdout);
 
-        // Give it a moment to finish detecting hardware before we re-resolve;
-        // querying mid-detection reports devices missing.
-        std::this_thread::sleep_for(std::chrono::seconds(3));
-        if (engine_ != nullptr)
-            engine_->notifyDeviceChange();
+            std::string error;
+            if (!openrgb_service::restart(error))
+            {
+                std::printf("[openrgb] restart failed: %s\n", error.c_str());
+                std::fflush(stdout);
+                break;   // not a race we can win by retrying
+            }
+
+            // Detection takes several seconds and is not observable directly,
+            // so re-resolve periodically until the devices we expect appear.
+            bool claimed = false;
+            for (int probe = 0; probe < 14; ++probe)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+                if (engine_ != nullptr)
+                    engine_->notifyDeviceChange();
+                if (openRgbDevicesClaimed())
+                {
+                    claimed = true;
+                    break;
+                }
+            }
+
+            if (claimed)
+            {
+                std::printf("[openrgb] service restarted; all present devices claimed\n");
+                std::fflush(stdout);
+                break;
+            }
+
+            std::printf("[openrgb] a present device is still unclaimed after the "
+                        "restart%s\n",
+                        attempt < kMaxAttempts ? "; retrying"
+                                               : "; giving up, restart the "
+                                                 "OpenRGB service by hand");
+            std::fflush(stdout);
+        }
+
+        restartInFlight_.store(false);
     }).detach();
 }
 

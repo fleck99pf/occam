@@ -62,6 +62,14 @@ private:
     /// transition for us to notice, and the restart has to be unconditional.
     void onResume();
     void restartOpenRgbAsync(const char* reason);
+
+    /// Whether every OpenRGB-backed device that is physically present has
+    /// actually been claimed by OpenRGB.
+    ///
+    /// Devices absent from the USB bus are not counted against it -- a keyboard
+    /// switched away to another machine is not a fault, and treating it as one
+    /// would restart the service forever.
+    bool openRgbDevicesClaimed() const;
     void startEngineThread();
     void stopEngineThread();
 
@@ -94,6 +102,18 @@ private:
     bool basiliskPresent_ = false;
     bool serviceControllable_ = false;
     std::chrono::steady_clock::time_point lastServiceRestart_{};
+
+    /// Bumped on every WM_DEVICECHANGE. A KVM switch enumerates its interfaces
+    /// in stages rather than at one instant, so the restart thread watches this
+    /// stop moving before acting -- restarting OpenRGB partway through
+    /// enumeration is what leaves it permanently missing a device.
+    std::atomic<unsigned> deviceChangeSeq_{0};
+
+    /// One restart sequence at a time. Verification made the sequence long
+    /// enough to outlive the throttle below, so without this a second device
+    /// arriving mid-recovery would start a rival thread restarting the same
+    /// service underneath the first.
+    std::atomic<bool> restartInFlight_{false};
     unsigned long long keysSeen_ = 0;
 
     Engine* engine_ = nullptr;

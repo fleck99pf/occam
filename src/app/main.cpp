@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <io.h>
+#include <share.h>
 #include <cstdlib>
 #include <memory>
 #include <set>
@@ -162,11 +164,23 @@ std::string setupOutput()
     CreateDirectoryA(directory.c_str(), nullptr);
     const std::string logPath = directory + "\\occam.log";
 
-    FILE* stream = nullptr;
-    if (freopen_s(&stream, logPath.c_str(), "w", stdout) != 0)
+    // _fsopen with _SH_DENYNO, rather than freopen_s, so the log stays readable
+    // while we hold it. freopen_s opens it exclusively, which means the log is
+    // inaccessible for exactly as long as the process is running -- that is,
+    // during every fault it exists to explain. Diagnosing a hotplug failure on
+    // 2026-08-03 meant working without it entirely.
+    FILE* file = _fsopen(logPath.c_str(), "w", _SH_DENYNO);
+    if (file == nullptr)
         return {};
-    freopen_s(&stream, logPath.c_str(), "a", stderr);
+
+    // Point the standard streams at that shared handle and drop the extra
+    // descriptor; both then write through a handle others may read.
+    _dup2(_fileno(file), _fileno(stdout));
+    _dup2(_fileno(file), _fileno(stderr));
+    std::fclose(file);
+
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
     return logPath;
 }
 
