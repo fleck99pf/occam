@@ -202,7 +202,13 @@ void PongEffect::render(Canvas& canvas, float t, float dt)
 
     // Centre net: dashed, dim, static. It frames the field without competing
     // with the ball for attention.
-    const float netA = along * 0.5f - 0.5f;
+    //
+    // Snapped to a whole cell. The true centre of an even-width field is a cell
+    // *boundary*, so a one-cell line centred there splits its coverage across
+    // two cells and renders as a pair of half-bright columns -- which reads as
+    // speckle rather than as a line, and at half brightness on a net already
+    // this dim it is barely there at all. Half a cell off-centre is invisible.
+    const float netA = std::floor(along * 0.5f);
     for (int i = 0; i < static_cast<int>(across); ++i)
         if ((i & 1) == 0)
             rect(netA, static_cast<float>(i) + 0.15f,

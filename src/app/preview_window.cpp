@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -245,7 +246,7 @@ void PreviewWindow::showContextMenu()
     AppendMenuW(menu, MF_STRING | (topmost_ ? MF_CHECKED : 0), kMenuTopmost,
                 L"Always on top");
     AppendMenuW(menu, MF_STRING | (boost_ ? MF_CHECKED : 0), kMenuBoost,
-                L"Boost brightness (2x)");
+                L"Boost dim values (gamma)");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuClose, L"Close");
 
@@ -312,11 +313,19 @@ void PreviewWindow::paint()
     const int content = width - margin * 2;
     int y = margin;
 
-    const float gain = boost_ ? 2.0f : 1.0f;
-    const auto toColour = [gain](const Texel& texel) {
-        const auto channel = [gain](float v) {
-            const float scaledValue = std::clamp(v * gain, 0.0f, 1.0f);
-            return static_cast<int>(scaledValue * 255.0f + 0.5f);
+    // A curve, not a multiplier. Doubling lifts the dim profiles but clips the
+    // bright ones: Plasma sits near 0.5, so a 2x gain drives most of it to
+    // white and flattens precisely the contrast a keypress adds on top -- the
+    // reaction was still there, the preview just could not show it. Gamma
+    // brightens the low end harder and never clips, so ordering and contrast
+    // survive across the whole range.
+    const auto shape = [this](float v) {
+        v = std::clamp(v, 0.0f, 1.0f);
+        return boost_ ? std::pow(v, 1.0f / 2.2f) : v;
+    };
+    const auto toColour = [&shape](const Texel& texel) {
+        const auto channel = [&shape](float v) {
+            return static_cast<int>(shape(v) * 255.0f + 0.5f);
         };
         return RGB(channel(texel.r), channel(texel.g), channel(texel.b));
     };
@@ -331,7 +340,7 @@ void PreviewWindow::paint()
                       snapshot_.effectName.c_str(), measuredHz_,
                       snapshot_.tickHz,
                       snapshot_.reactiveActive ? "   reacting" : "",
-                      boost_ ? "   2x" : "");
+                      boost_ ? "   gamma" : "   linear");
         const std::wstring text = widen(line);
         TextOutW(dc, margin, y, text.c_str(), static_cast<int>(text.size()));
     }
@@ -399,10 +408,11 @@ void PreviewWindow::paint()
                 return RGB(30, 30, 34);
             const Rgb led = device.leds[index];
 
-            // Already 8-bit and already what was sent to the hardware, so the
-            // boost is applied here rather than reusing the canvas path.
+            // Already 8-bit and already what went to the hardware, so it takes
+            // the same curve by way of a round trip through 0..1.
             const auto channel = [&](std::uint8_t v) {
-                return std::min(255, static_cast<int>(v * gain));
+                return static_cast<int>(
+                    shape(static_cast<float>(v) / 255.0f) * 255.0f + 0.5f);
             };
             return RGB(channel(led.r), channel(led.g), channel(led.b));
         });
