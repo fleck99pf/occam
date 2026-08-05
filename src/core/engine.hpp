@@ -46,6 +46,21 @@ struct DeviceSlot
     int reconnectFailures = 0;
 };
 
+/// One device's LEDs, copied for a reader on another thread.
+struct DeviceSnapshot
+{
+    std::string name;
+    std::vector<Rgb> leds;
+
+    /// Matrix dimensions, or 0 when the device has no meaningful geometry and
+    /// its LEDs should just be shown as a row.
+    std::size_t width = 0;
+    std::size_t height = 0;
+
+    Sampling sampling = Sampling::Point;
+    bool available = false;
+};
+
 struct EngineStats
 {
     std::uint64_t ticks = 0;
@@ -53,6 +68,21 @@ struct EngineStats
     std::uint64_t idleTicks = 0;
     std::uint64_t writes = 0;
     std::uint64_t skippedWrites = 0;
+};
+
+/// A consistent copy of what the engine is doing, for the preview window.
+///
+/// The render thread owns the canvas and every device's last frame, so the UI
+/// thread cannot read them directly. This is published under a lock instead,
+/// and only while something is actually watching.
+struct EngineSnapshot
+{
+    Canvas canvas{1, 1};
+    std::vector<DeviceSnapshot> devices;
+    EngineStats stats;
+    std::string effectName;
+    int tickHz = 0;
+    bool reactiveActive = false;
 };
 
 /// Owns the animation state and pushes frames to every device.
@@ -99,6 +129,14 @@ public:
 
     /// Hand every device back to whatever it does on its own.
     void shutdown();
+
+    /// Start or stop publishing snapshots. Off by default, and off costs a
+    /// single relaxed atomic load per tick -- the animation loop must not pay
+    /// for a window nobody has open.
+    void setSnapshotEnabled(bool on) { snapshotEnabled_.store(on); }
+
+    /// Take the most recent snapshot. False until one has been published.
+    bool copySnapshot(EngineSnapshot& out) const;
 
     std::size_t deviceCount() const { return slots_.size(); }
     const DeviceSlot& slot(std::size_t i) const { return slots_[i]; }
@@ -151,6 +189,18 @@ private:
     std::atomic<bool> deviceChangePending_{false};
     std::vector<Splash> splashes_;
     bool reactiveActive_ = false;
+
+    /// Published state for the preview window, and the lock the UI thread
+    /// takes to read it. Refreshed well below the tick rate: a person watching
+    /// a window cannot see 60fps of it, and copying every frame would put real
+    /// work in the hot path for no visible gain.
+    void publishSnapshot(std::chrono::steady_clock::time_point now);
+
+    std::atomic<bool> snapshotEnabled_{false};
+    mutable std::mutex snapshotMutex_;
+    EngineSnapshot snapshot_;
+    bool snapshotValid_ = false;
+    std::chrono::steady_clock::time_point lastSnapshot_{};
 };
 
 }  // namespace occam

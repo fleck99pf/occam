@@ -470,7 +470,58 @@ void Engine::tick()
         timer_.setRate(kIdleTickHz);
     }
 
+    publishSnapshot(now);
     timer_.waitForNextFrame();
+}
+
+void Engine::publishSnapshot(std::chrono::steady_clock::time_point now)
+{
+    if (!snapshotEnabled_.load(std::memory_order_relaxed))
+        return;
+
+    // ~25Hz. Enough that motion reads as motion, and it skips the copy on
+    // three frames out of four at the usual tick rate.
+    if (snapshotValid_ && now - lastSnapshot_ < std::chrono::milliseconds(40))
+        return;
+    lastSnapshot_ = now;
+
+    std::lock_guard<std::mutex> lock(snapshotMutex_);
+
+    // The field the devices actually sampled this frame, which is the composed
+    // one whenever a keypress is live -- showing the ambient layer alone would
+    // omit precisely the part that responds to you.
+    snapshot_.canvas = reactiveActive_ ? composed_ : canvas_;
+    snapshot_.effectName = effect_ != nullptr ? effect_->name() : "none";
+    snapshot_.stats = stats_;
+    snapshot_.tickHz = timer_.rate();
+    snapshot_.reactiveActive = reactiveActive_;
+
+    snapshot_.devices.resize(slots_.size());
+    for (std::size_t i = 0; i < slots_.size(); ++i)
+    {
+        DeviceSnapshot& out = snapshot_.devices[i];
+        const DeviceSlot& slot = slots_[i];
+        if (slot.device == nullptr)
+            continue;
+
+        out.name = slot.device->name();
+        out.leds = slot.lastPresented;
+        out.width = slot.device->width();
+        out.height = slot.device->height();
+        out.sampling = slot.device->sampling();
+        out.available = slot.device->available();
+    }
+
+    snapshotValid_ = true;
+}
+
+bool Engine::copySnapshot(EngineSnapshot& out) const
+{
+    std::lock_guard<std::mutex> lock(snapshotMutex_);
+    if (!snapshotValid_)
+        return false;
+    out = snapshot_;
+    return true;
 }
 
 void Engine::shutdown()

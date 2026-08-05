@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/engine.hpp"
+#include "preview_window.hpp"
 #include "profiles.hpp"
 
 namespace occam {
@@ -116,6 +117,10 @@ private:
     /// service underneath the first.
     std::atomic<bool> restartInFlight_{false};
     unsigned long long keysSeen_ = 0;
+
+    /// Live view of the canvas and every device's frame. Created only when
+    /// first opened, and it leaves the engine publishing nothing while shut.
+    PreviewWindow preview_;
 
     Engine* engine_ = nullptr;
     std::thread engineThread_;

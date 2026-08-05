@@ -14,6 +14,8 @@ add_executable(occam
     main.cpp
     openrgb_service.cpp
     openrgb_service.hpp
+    preview_window.cpp
+    preview_window.hpp
     profiles.cpp
     profiles.hpp
     tray.cpp

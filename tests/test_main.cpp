@@ -11,11 +11,13 @@
 // like the rest of the project, and the output is legible without one.
 
 #include <cmath>
+#include <memory>
 #include <cstdio>
 #include <string>
 
 #include "core/canvas.hpp"
 #include "core/config.hpp"
+#include "core/effects/all.hpp"
 #include "core/engine.hpp"
 #include "core/json.hpp"
 
@@ -271,6 +273,45 @@ void testKeyInput()
     check(!engine.postKey(0x100 | 'C', true), "and still deduplicates");
 }
 
+/// The preview window's snapshot: published only on request, and complete when
+/// it is.
+///
+/// Worth testing because the contract is a threading one and therefore
+/// invisible at the call site -- the render thread owns the canvas and every
+/// device's last frame, and the window reads them from the UI thread. The
+/// opt-in half matters just as much: an always-on snapshot would put a copy in
+/// the animation hot path to serve a window that is usually closed.
+void testSnapshot()
+{
+    section("snapshot");
+
+    occam::Engine engine{occam::Config{}};
+    engine.setEffect(std::make_unique<occam::PlasmaEffect>());
+
+    occam::EngineSnapshot snapshot;
+    check(!engine.copySnapshot(snapshot), "nothing published until enabled");
+
+    engine.tick();
+    check(!engine.copySnapshot(snapshot), "ticking alone does not publish");
+
+    engine.setSnapshotEnabled(true);
+    engine.tick();
+    check(engine.copySnapshot(snapshot), "publishes once enabled");
+    check(snapshot.canvas.width() > 1 && snapshot.canvas.height() > 1,
+          "snapshot carries a real canvas, not the placeholder");
+    check(!snapshot.effectName.empty(), "snapshot names the active effect");
+    check(snapshot.stats.ticks > 0, "snapshot carries engine stats");
+
+    // The canvas must be a copy rather than a view: the render thread keeps
+    // writing its own, and a window painting from shared memory is a race.
+    const occam::Texel before = snapshot.canvas.at(0, 0);
+    for (int i = 0; i < 4; ++i)
+        engine.tick();
+    const occam::Texel after = snapshot.canvas.at(0, 0);
+    check(before.r == after.r && before.g == after.g && before.b == after.b,
+          "a taken snapshot is not mutated by later frames");
+}
+
 }  // namespace
 
 int main()
@@ -281,6 +322,7 @@ int main()
     testConfig();
     testCanvas();
     testKeyInput();
+    testSnapshot();
 
     std::printf("\n%d checks, %d failure(s)\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;

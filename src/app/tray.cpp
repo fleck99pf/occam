@@ -31,6 +31,7 @@ constexpr UINT kMenuBase = 1000;
 constexpr UINT kMenuExit = 900;
 constexpr UINT kMenuRestart = 901;
 constexpr UINT kMenuRestartOpenRgb = 902;
+constexpr UINT kMenuPreview = 903;
 
 /// Build the tray icon: the RGB aperture ring, with the active profile's colour
 /// as a swatch at its centre.
@@ -349,6 +350,9 @@ TrayApp::TrayApp() = default;
 
 TrayApp::~TrayApp()
 {
+    // Before the engine thread stops, so nothing is still asking it for
+    // snapshots while it is being torn down.
+    preview_.destroy();
     stopEngineThread();
 
     if (iconAdded_ && hwnd_ != nullptr)
@@ -375,6 +379,7 @@ TrayApp::~TrayApp()
 bool TrayApp::initialise(Engine& engine, const std::string& startProfile)
 {
     engine_ = &engine;
+    preview_.attach(engine);
 
     // One instance only: two engines fighting over the same devices would look
     // like flicker and be miserable to diagnose.
@@ -861,6 +866,8 @@ void TrayApp::showMenu()
         }
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (preview_.visible() ? MF_CHECKED : 0),
+                kMenuPreview, L"Preview window");
 
     // The manual counterpart to the automatic recovery. That recovery can still
     // lose its race on a slow enumeration, and when it does the only remedy is
@@ -943,6 +950,10 @@ long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
         else if (id == kMenuRestart)
         {
             restartSelf();
+        }
+        else if (id == kMenuPreview)
+        {
+            preview_.toggle();
         }
         else if (id == kMenuRestartOpenRgb)
         {
