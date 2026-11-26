@@ -48,6 +48,7 @@ const std::vector<Profile>& profiles()
              return std::unique_ptr<IEffect>(std::make_unique<PongEffect>(
                  PongEffect::Orientation::Vertical));
          }},
+        {"snowfall",  "Snowfall",          Category::Seasonal, make<SnowfallEffect>()},
     };
     return list;
 }

@@ -19,6 +19,8 @@
     effects/off.hpp
     effects/plasma.cpp
     effects/plasma.hpp
+    effects/snowfall.cpp
+    effects/snowfall.hpp
     effects/pong.cpp
     effects/pong.hpp
     effects/vaporwave.cpp

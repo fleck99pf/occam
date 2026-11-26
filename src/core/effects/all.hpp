@@ -14,4 +14,5 @@
 #include "core/effects/off.hpp"
 #include "core/effects/plasma.hpp"
 #include "core/effects/pong.hpp"
+#include "core/effects/snowfall.hpp"
 #include "core/effects/vaporwave.hpp"

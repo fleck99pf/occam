@@ -428,6 +428,50 @@ void testCircuitEffect()
     check(allFinite(canvas), "large dt stays finite");
 }
 
+/// Snowfall: the bank settles rather than filling the keyboard, keypresses
+/// knock snow loose, and the sleigh always finishes its crossing.
+void testSnowfall()
+{
+    section("snowfall");
+    occam::Canvas canvas(32, 12);
+    occam::SnowfallEffect fx{42u};
+    const float dt = 1.0f / 30.0f;
+    for (int i = 0; i < 30 * 60 * 30; ++i)
+    {
+        canvas.clear();
+        fx.render(canvas, static_cast<float>(i) * dt, dt);
+    }
+    check(fx.maxBankDepth() > 0.0f, "snow accumulates");
+    check(fx.maxBankDepth() <= 1.35f, "bank is capped at about a key row");
+    check(allFinite(canvas), "canvas stays finite");
+
+    const int before = fx.liveFlakes();
+    occam::InputEvent press;
+    press.x = 0.5f;
+    press.y = 0.8f;
+    fx.onInput(press);
+    check(fx.liveFlakes() > before || before >= 40, "a keypress knocks snow loose");
+    for (int k = 0; k < 100; ++k)
+    {
+        occam::InputEvent mash;
+        mash.x = 0.1f * static_cast<float>(k % 10);
+        mash.y = 0.9f;
+        fx.onInput(mash);
+    }
+    canvas.clear();
+    fx.render(canvas, 0.0f, dt);
+    check(allFinite(canvas), "key mashing stays finite");
+
+    fx.startSleigh();
+    check(fx.sleighActive(), "sleigh starts");
+    for (int i = 0; i < 30 * 10; ++i)
+    {
+        canvas.clear();
+        fx.render(canvas, 0.0f, dt);
+    }
+    check(!fx.sleighActive(), "sleigh finishes within 10s");
+}
+
 }  // namespace
 
 int main()
@@ -443,6 +487,7 @@ int main()
     testAppState();
     testCircuitGeometry();
     testCircuitEffect();
+    testSnowfall();
 
     std::printf("\n%d checks, %d failure(s)\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
