@@ -15,6 +15,9 @@
 #include <cstdio>
 #include <string>
 
+#include <vector>
+
+#include "app/app_state.hpp"
 #include "core/canvas.hpp"
 #include "core/config.hpp"
 #include "core/effects/all.hpp"
@@ -337,6 +340,29 @@ void testPins()
     check(empty.ids().empty() && !empty.full(), "empty list");
 }
 
+/// The per-user state file. Profile and pins share it, so each must survive the
+/// other being saved -- a profile switch once rewrote the file with only the
+/// profile in it.
+void testAppState()
+{
+    section("app state");
+    occam::AppState s;
+    s.profileId = "plasma";
+    s.pinned = {"fire", "plasma"};
+    occam::AppState r = occam::AppState::parse(s.serialize());
+    check(r.profileId == "plasma", "round trip keeps the profile");
+    check(r.pinned == std::vector<std::string>{"fire", "plasma"}, "round trip keeps pins in order");
+
+    occam::AppState old = occam::AppState::parse("{\n    \"profile\": \"fire\"\n}\n");
+    check(old.profileId == "fire" && old.pinned.empty(), "pre-pin state files still load");
+
+    occam::AppState mixed = occam::AppState::parse(
+        "{\"profile\":\"x\",\"pinned\":[\"a\",3,null,\"b\"]}");
+    check(mixed.pinned == std::vector<std::string>{"a", "b"}, "non-string pins are skipped");
+
+    check(occam::AppState::parse("not json").profileId.empty(), "garbage yields defaults");
+}
+
 }  // namespace
 
 int main()
@@ -349,6 +375,7 @@ int main()
     testKeyInput();
     testSnapshot();
     testPins();
+    testAppState();
 
     std::printf("\n%d checks, %d failure(s)\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;

@@ -56,14 +56,40 @@ AppState AppState::load()
 
     std::ostringstream buffer;
     buffer << input.rdbuf();
+    return parse(buffer.str());
+}
+
+AppState AppState::parse(const std::string& text)
+{
+    AppState state;
 
     json::Value root;
     std::string error;
-    if (!json::parse(buffer.str(), root, error) || !root.isObject())
+    if (!json::parse(text, root, error) || !root.isObject())
         return state;  // corrupt state is not worth failing over
 
     state.profileId = root["profile"].asString();
+
+    // Kept raw: which ids are real profiles is the menu's business, not this
+    // file's. Non-strings are skipped rather than failing the whole load.
+    for (const json::Value& item : root["pinned"].items())
+        if (item.type() == json::Value::Type::String)
+            state.pinned.push_back(item.asString());
     return state;
+}
+
+std::string AppState::serialize() const
+{
+    // Ids are plain ASCII identifiers chosen in profiles.cpp, so no escaping.
+    std::string out = "{\n    \"profile\": \"" + profileId + "\",\n    \"pinned\": [";
+    for (std::size_t i = 0; i < pinned.size(); ++i)
+    {
+        if (i != 0)
+            out += ", ";
+        out += "\"" + pinned[i] + "\"";
+    }
+    out += "]\n}\n";
+    return out;
 }
 
 bool AppState::save() const
@@ -76,7 +102,7 @@ bool AppState::save() const
     if (!output)
         return false;
 
-    output << "{\n    \"profile\": \"" << profileId << "\"\n}\n";
+    output << serialize();
     return output.good();
 }
 

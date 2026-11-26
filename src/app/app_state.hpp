@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 namespace occam {
 
@@ -25,12 +26,22 @@ public:
     /// app starting.
     static AppState load();
 
+    /// Parse a state file's text. Malformed input yields defaults.
+    static AppState parse(const std::string& text);
+
+    /// The exact file body save() writes.
+    std::string serialize() const;
+
     /// Write the current state. Returns false on failure, which callers may
     /// ignore: failing to remember a profile is not worth interrupting anyone.
     bool save() const;
 
     /// Profile id last selected, or empty if none has been.
     std::string profileId;
+
+    /// Pinned favourite profile ids, in pin order. Raw as read: unknown ids and
+    /// the cap are dealt with by PinList, which knows the profile list.
+    std::vector<std::string> pinned;
 };
 
 }  // namespace occam
