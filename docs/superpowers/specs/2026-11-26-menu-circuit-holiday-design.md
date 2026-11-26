@@ -82,7 +82,11 @@ occam — Plasma                 (disabled title, as today)
 - **Shortcut:** right-clicking any profile item, whether in a category
   submenu or the pinned block, toggles its pin without activating it. This
   uses `WM_MENURBUTTONUP`, which requires showing the menu with
-  `TPM_RECURSE`. After a right-click toggle, the menu closes and the change
+  `TPM_RECURSE` and **dropping `TPM_RIGHTBUTTON`**: right-click no longer
+  selects a profile, and only left-click does. Accepted deliberately (decided
+  2026-11-26): an accidental pin is harmless and visible the next time the menu
+  opens, and left-clicking items in a menu opened by right-click is the usual
+  habit anyway. After a right-click toggle, the menu closes and the change
   takes effect the next time the menu opens. *(Builder's call: if keeping the
   menu open and rebuilding it in place turns out to be simple, that is
   preferred; closing is acceptable.)* Right-clicking a full set (5 pinned)
