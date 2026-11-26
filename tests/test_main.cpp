@@ -472,6 +472,56 @@ void testSnowfall()
     check(!fx.sleighActive(), "sleigh finishes within 10s");
 }
 
+/// Christmas lights: bulbs far enough apart to read as bulbs, and a keypress
+/// flares the nearest one, which then settles.
+void testChristmasLights()
+{
+    section("christmas lights");
+    occam::Canvas canvas(32, 12);
+    occam::ChristmasLightsEffect fx{7u};
+    check(fx.bulbCount() >= 18 && fx.bulbCount() <= 40, "a plausible number of bulbs");
+
+    float minGap = 1e9f;
+    for (int i = 0; i < fx.bulbCount(); ++i)
+        for (int j = i + 1; j < fx.bulbCount(); ++j)
+        {
+            const auto a = fx.bulbPosition(i);
+            const auto b = fx.bulbPosition(j);
+            minGap = std::min(minGap, std::hypot(a.x - b.x, a.y - b.y));
+        }
+    check(minGap >= 1.3f, "bulbs at least a key apart");
+
+    const auto p = fx.bulbPosition(3);
+    occam::InputEvent press;
+    press.x = p.x / 32.0f;
+    press.y = p.y / 12.0f;
+    fx.onInput(press);
+    check(fx.bulbFlare(3) > 0.9f, "the nearest bulb flares");
+    const float dt = 1.0f / 30.0f;
+    for (int i = 0; i < 30; ++i)
+    {
+        canvas.clear();
+        fx.render(canvas, static_cast<float>(i) * dt, dt);
+    }
+    check(fx.bulbFlare(3) < 0.1f, "and settles within a second");
+
+    for (int i = 0; i < 30 * 60 * 30; ++i)
+    {
+        canvas.clear();
+        fx.render(canvas, static_cast<float>(i) * dt, dt);
+    }
+    for (int k = 0; k < 100; ++k)
+    {
+        occam::InputEvent mash;
+        mash.x = 0.01f * static_cast<float>(k);
+        mash.y = 0.7f;
+        fx.onInput(mash);
+    }
+    canvas.clear();
+    fx.render(canvas, 0.0f, dt);
+    check(allFinite(canvas), "long run and key mashing stay finite");
+}
+
 }  // namespace
 
 int main()
@@ -488,6 +538,7 @@ int main()
     testCircuitGeometry();
     testCircuitEffect();
     testSnowfall();
+    testChristmasLights();
 
     std::printf("\n%d checks, %d failure(s)\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;

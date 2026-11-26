@@ -25,6 +25,8 @@
     effects/pong.hpp
     effects/vaporwave.cpp
     effects/vaporwave.hpp
+    effects/xmaslights.cpp
+    effects/xmaslights.hpp
     canvas.cpp
     canvas.hpp
     color.cpp

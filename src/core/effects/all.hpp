@@ -16,3 +16,4 @@
 #include "core/effects/pong.hpp"
 #include "core/effects/snowfall.hpp"
 #include "core/effects/vaporwave.hpp"
+#include "core/effects/xmaslights.hpp"

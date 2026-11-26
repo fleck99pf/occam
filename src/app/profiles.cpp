@@ -49,6 +49,7 @@ const std::vector<Profile>& profiles()
                  PongEffect::Orientation::Vertical));
          }},
         {"snowfall",  "Snowfall",          Category::Seasonal, make<SnowfallEffect>()},
+        {"xmaslights", "Christmas lights", Category::Seasonal, make<ChristmasLightsEffect>()},
     };
     return list;
 }
