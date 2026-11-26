@@ -46,6 +46,7 @@ public:
     int bulbCount() const { return bulbCount_; }
     Vec2f bulbPosition(int i) const { return bulbs_[i].pos; }
     float bulbFlare(int i) const { return bulbs_[i].flare; }
+    float maxPhase() const;
 
 private:
     static constexpr int kMaxBulbs = 40;
@@ -66,7 +67,8 @@ private:
     float chaseTimer_ = 0.0f;
     float chaseX_ = 0.0f;
     int chaseStrand_ = -1;  ///< -1 when no chase is running.
-    float elapsed_ = 0.0f;
+    float breathPhase_ = 0.0f;  ///< Window-glow breath, radians, wrapped.
+    float drift_ = 0.0f;        ///< Bar hue drift, 0..1, wrapped.
     unsigned seed_;
 };
 

@@ -42,6 +42,7 @@ public:
 
     /// Observation for tests.
     int liveFlakes() const;
+    int livePuffFlakes() const;
     float maxBankDepth() const;
     bool sleighActive() const { return sleigh_.active; }
 
@@ -50,6 +51,7 @@ public:
 
 private:
     static constexpr int kFlakeCount = 48;
+    static constexpr int kMaxPuffs = 12;  ///< Live keypress flakes, at most.
     static constexpr int kMaxColumns = 32;
 
     struct Flake
@@ -64,6 +66,7 @@ private:
         float swayRate = 0.7f;
         float swayPhase = 0.0f;
         float brightness = 0.8f;
+        bool puff = false;      ///< Knocked loose by a keypress.
     };
 
     struct Sleigh

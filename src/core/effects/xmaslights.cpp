@@ -82,7 +82,10 @@ void ChristmasLightsEffect::render(Canvas& canvas, float t, float dt)
 {
     (void)t;
     dt = std::clamp(dt, 0.0f, 0.1f);
-    elapsed_ += dt;
+    // Phases wrap rather than accumulate: a raw float time loses precision
+    // and freezes the glow after about a week left running.
+    breathPhase_ = std::fmod(breathPhase_ + 0.4f * dt, 6.2831853f);
+    drift_ = fx::fract(drift_ + 0.01f * dt);
 
     const int w = static_cast<int>(canvas.width());
     const int h = static_cast<int>(canvas.height());
@@ -96,14 +99,14 @@ void ChristmasLightsEffect::render(Canvas& canvas, float t, float dt)
 
     // Window glow for the soundbar: slowly breathing amber, with faint bulb
     // colours drifting across it so it belongs to the same scene.
-    const float breath = 0.22f + 0.05f * std::sin(elapsed_ * 0.4f);
+    const float breath = 0.22f + 0.05f * std::sin(breathPhase_);
     for (int x = 0; x < w; ++x)
     {
         for (int y = 0; y < barRows; ++y)
             fx::addLight(canvas, x, y, kWindowGlow, breath);
         for (int k = 0; k < 3; ++k)
         {
-            const float cx = fx::fract(elapsed_ * 0.01f + static_cast<float>(k) / 3.0f)
+            const float cx = fx::fract(drift_ + static_cast<float>(k) / 3.0f)
                              * static_cast<float>(w);
             const float dx = (static_cast<float>(x) + 0.5f - cx) / 3.0f;
             const float g = 0.08f * std::exp(-0.5f * dx * dx);
@@ -130,7 +133,7 @@ void ChristmasLightsEffect::render(Canvas& canvas, float t, float dt)
     {
         Bulb& b = bulbs_[i];
         b.flare = std::max(0.0f, b.flare - dt / kFlareSeconds);
-        b.twinklePhase += b.twinkleRate * dt;
+        b.twinklePhase = std::fmod(b.twinklePhase + b.twinkleRate * dt, 6.2831853f);
 
         float level = 0.70f + 0.12f * std::sin(b.twinklePhase);
         if (b.strand == chaseStrand_)
@@ -142,6 +145,18 @@ void ChristmasLightsEffect::render(Canvas& canvas, float t, float dt)
         fx::addSoftPoint(canvas, b.pos.x, b.pos.y, b.color, std::min(level, 1.3f),
                          kBulbRadius + 0.3f * b.flare);
     }
+}
+
+}  // namespace occam
+
+namespace occam {
+
+float ChristmasLightsEffect::maxPhase() const
+{
+    float m = std::max(breathPhase_, drift_);
+    for (int i = 0; i < bulbCount_; ++i)
+        m = std::max(m, bulbs_[i].twinklePhase);
+    return m;
 }
 
 }  // namespace occam

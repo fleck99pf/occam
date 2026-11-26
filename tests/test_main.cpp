@@ -462,6 +462,29 @@ void testSnowfall()
     fx.render(canvas, 0.0f, dt);
     check(allFinite(canvas), "key mashing stays finite");
 
+    // Typing at ~5 keys/s for 30s on the home row: puffs are capped, so the
+    // sky keeps snowing and the keyboard does not wash out to white.
+    occam::SnowfallEffect typing{9u};
+    int minAmbient = 1000;
+    int maxPuffs = 0;
+    for (int i = 0; i < 30 * 30; ++i)
+    {
+        if (i % 6 == 0)
+        {
+            occam::InputEvent key;
+            key.x = 0.2f + 0.02f * static_cast<float>((i / 6) % 30);
+            key.y = 0.73f;
+            typing.onInput(key);
+        }
+        canvas.clear();
+        typing.render(canvas, static_cast<float>(i) * dt, dt);
+        maxPuffs = std::max(maxPuffs, typing.livePuffFlakes());
+        if (i > 30 * 10)
+            minAmbient = std::min(minAmbient, typing.liveFlakes() - typing.livePuffFlakes());
+    }
+    check(maxPuffs <= 12, "keypress puffs are capped");
+    check(minAmbient >= 5, "ambient snow keeps falling while typing");
+
     fx.startSleigh();
     check(fx.sleighActive(), "sleigh starts");
     for (int i = 0; i < 30 * 10; ++i)
@@ -510,6 +533,11 @@ void testChristmasLights()
         canvas.clear();
         fx.render(canvas, static_cast<float>(i) * dt, dt);
     }
+    // Phases are wrapped: an unbounded float accumulator loses precision and
+    // freezes the twinkle after about a week of running, which is exactly how
+    // a seasonal profile gets used.
+    check(fx.maxPhase() <= 6.2832f, "animation phases stay wrapped");
+
     for (int k = 0; k < 100; ++k)
     {
         occam::InputEvent mash;

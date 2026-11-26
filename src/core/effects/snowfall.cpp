@@ -43,6 +43,14 @@ int SnowfallEffect::liveFlakes() const
     return n;
 }
 
+int SnowfallEffect::livePuffFlakes() const
+{
+    int n = 0;
+    for (const Flake& f : flakes_)
+        n += (f.active && f.puff) ? 1 : 0;
+    return n;
+}
+
 float SnowfallEffect::maxBankDepth() const
 {
     return *std::max_element(bank_, bank_ + kMaxColumns);
@@ -85,7 +93,11 @@ void SnowfallEffect::onInput(const InputEvent& event)
     // up and out, which then fall like any other. Dropped if the pool is full.
     const float kx = event.x * width_;
     const float ky = event.y * 12.0f;
-    const int count = 3 + static_cast<int>(fx::nextRandom(seed_) % 3);
+    //
+    // Capped: at an ordinary typing pace uncapped puffs filled the whole pool,
+    // starving the falling snow and washing the keyboard out to white.
+    const int room = kMaxPuffs - livePuffFlakes();
+    const int count = std::min(room, 3 + static_cast<int>(fx::nextRandom(seed_) % 3));
     for (int i = 0; i < count; ++i)
     {
         Flake* f = freeFlake();
@@ -102,6 +114,7 @@ void SnowfallEffect::onInput(const InputEvent& event)
         f->swayRate = 0.4f + 0.6f * fx::randomUnit(seed_);
         f->swayPhase = 6.2831853f * fx::randomUnit(seed_);
         f->brightness = 0.7f + 0.25f * fx::randomUnit(seed_);
+        f->puff = true;
     }
 }
 
