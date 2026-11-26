@@ -485,6 +485,18 @@ void testSnowfall()
     check(maxPuffs <= 12, "keypress puffs are capped");
     check(minAmbient >= 5, "ambient snow keeps falling while typing");
 
+    // The first sleigh comes a few seconds after the mode starts, so switching
+    // to Snowfall shows it rather than leaving it minutes away.
+    occam::SnowfallEffect fresh{3u};
+    bool earlySleigh = false;
+    for (int i = 0; i < 30 * 5 && !earlySleigh; ++i)
+    {
+        canvas.clear();
+        fresh.render(canvas, static_cast<float>(i) * dt, dt);
+        earlySleigh = fresh.sleighActive();
+    }
+    check(earlySleigh, "first sleigh within 5s of starting");
+
     fx.startSleigh();
     check(fx.sleighActive(), "sleigh starts");
     for (int i = 0; i < 30 * 10; ++i)

@@ -17,8 +17,9 @@ constexpr float kMeltRate = 0.0072f;     ///< Fraction of depth lost per second.
 constexpr float kBankCap = 1.3f;         ///< About one key row.
 constexpr float kSleighSeconds = 7.0f;
 constexpr float kSleighMargin = 6.0f;    ///< Cells off-board at each end.
-constexpr float kSleighMinWait = 240.0f;
-constexpr float kSleighMaxWait = 360.0f;
+constexpr float kSleighMinWait = 120.0f;
+constexpr float kSleighMaxWait = 180.0f;
+constexpr float kSleighFirstWait = 3.0f;  ///< Shortly after the mode starts.
 
 const Rgb kFlakeColour{235, 242, 255};
 const Rgb kBankColour{200, 215, 235};
@@ -32,7 +33,7 @@ const Rgb kSparkleColour{255, 220, 140};
 
 SnowfallEffect::SnowfallEffect(unsigned seed) : seed_(seed)
 {
-    sleighTimer_ = kSleighMinWait + (kSleighMaxWait - kSleighMinWait) * fx::randomUnit(seed_);
+    sleighTimer_ = kSleighFirstWait;
 }
 
 int SnowfallEffect::liveFlakes() const
