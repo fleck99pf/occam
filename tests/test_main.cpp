@@ -20,6 +20,7 @@
 #include "core/effects/all.hpp"
 #include "core/engine.hpp"
 #include "core/json.hpp"
+#include "core/pins.hpp"
 
 namespace {
 
@@ -312,6 +313,30 @@ void testSnapshot()
           "a taken snapshot is not mutated by later frames");
 }
 
+/// Pinned favourites: the rules, independent of the menu and the state file.
+void testPins()
+{
+    section("pins");
+    auto known = [](const std::string& id) { return id != "gone"; };
+
+    occam::PinList pins = occam::PinList::fromIds(
+        {"fire", "gone", "fire", "plasma", "a", "b", "c", "d"}, known);
+    check(pins.ids().size() == 5, "fromIds truncates to 5");
+    check(pins.ids()[0] == "fire" && pins.ids()[1] == "plasma", "keeps first-seen order");
+    check(!pins.contains("gone"), "drops unknown ids");
+    check(pins.full(), "five is full");
+
+    check(pins.toggle("zzz") == occam::PinList::Toggle::Full, "sixth pin refused");
+    check(!pins.contains("zzz") && pins.ids().size() == 5, "refusal leaves list unchanged");
+    check(pins.toggle("plasma") == occam::PinList::Toggle::Unpinned, "toggle unpins");
+    check(!pins.full(), "no longer full");
+    check(pins.toggle("zzz") == occam::PinList::Toggle::Pinned, "now pins");
+    check(pins.ids().back() == "zzz", "new pins append");
+
+    occam::PinList empty = occam::PinList::fromIds({}, known);
+    check(empty.ids().empty() && !empty.full(), "empty list");
+}
+
 }  // namespace
 
 int main()
@@ -323,6 +348,7 @@ int main()
     testCanvas();
     testKeyInput();
     testSnapshot();
+    testPins();
 
     std::printf("\n%d checks, %d failure(s)\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;

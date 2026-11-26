@@ -44,6 +44,8 @@
     openrgb_client.hpp
     openrgb_device.cpp
     openrgb_device.hpp
+    pins.cpp
+    pins.hpp
     win_hid.cpp
     win_hid.hpp)
 
