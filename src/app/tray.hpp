@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/engine.hpp"
+#include "core/pins.hpp"
 #include "preview_window.hpp"
 #include "profiles.hpp"
 
@@ -45,7 +46,23 @@ private:
                             long long lparam);
 
     void showMenu();
+
+    /// Append one profile's menu item -- label, colour chip, checked state --
+    /// to `menu`. Used for the pinned block, the top level and each category,
+    /// so a profile looks the same wherever it appears.
+    void appendProfileItem(void* menu, std::size_t index);
     void selectProfile(std::size_t index);
+
+    /// Pin or unpin a profile, persisting the result. A refusal because the
+    /// list is full is reported with a balloon rather than ignored.
+    void togglePin(std::size_t index);
+
+    /// Write the active profile and the pins together. The only writer of the
+    /// state file, so saving one can never drop the other.
+    void saveState() const;
+
+    /// Raise a notification balloon from the tray icon. `flags` is NIIF_*.
+    void showBalloon(const wchar_t* text, unsigned long flags);
 
     /// Relaunch and exit. The replacement waits for this process to die before
     /// touching any devices, so the two never contend for the same handles.
@@ -129,6 +146,9 @@ private:
     /// Set by the UI thread, consumed by the engine thread.
     std::atomic<std::size_t> pendingProfile_{0};
     std::size_t activeProfile_ = 0;
+
+    /// Pinned favourites, shown above the categories. UI thread only.
+    PinList pins_;
 };
 
 }  // namespace occam

@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -32,6 +33,12 @@ constexpr UINT kMenuExit = 900;
 constexpr UINT kMenuRestart = 901;
 constexpr UINT kMenuRestartOpenRgb = 902;
 constexpr UINT kMenuPreview = 903;
+constexpr UINT kMenuPinToggle = 904;
+
+std::wstring widen(const char* text)
+{
+    return std::wstring(text, text + std::strlen(text));
+}
 
 /// Build the tray icon: the RGB aperture ring, with the active profile's colour
 /// as a swatch at its centre.
@@ -431,6 +438,11 @@ bool TrayApp::initialise(Engine& engine, const std::string& startProfile)
 
     activeProfile_ = profileIndex(startProfile.c_str());
     pendingProfile_.store(activeProfile_);
+
+    // Unknown ids are dropped here rather than in AppState: a profile renamed
+    // or removed between versions should simply fall out of the favourites.
+    pins_ = PinList::fromIds(AppState::load().pinned,
+                             [](const std::string& id) { return hasProfile(id.c_str()); });
     engine_->setEffect(profiles()[activeProfile_].create());
 
     ornataPresent_ = !hid::enumerate(0x1532, 0x025D).empty();
@@ -771,11 +783,43 @@ void TrayApp::selectProfile(std::size_t index)
     pendingProfile_.store(index);  // engine thread picks this up next tick
     updateIcon();
 
+    saveState();
+}
+
+void TrayApp::togglePin(std::size_t index)
+{
+    if (index >= profiles().size())
+        return;
+    if (pins_.toggle(profiles()[index].id) == PinList::Toggle::Full)
+    {
+        showBalloon(L"Favourites are full (5). Unpin one first.", NIIF_INFO);
+        return;
+    }
+    saveState();
+}
+
+void TrayApp::saveState() const
+{
     // Remember the choice for next launch. A failure here is deliberately
     // ignored: not remembering a profile is not worth interrupting anyone over.
+    // Profile and pins are always written together -- writing either alone
+    // would silently erase the other.
     AppState state;
-    state.profileId = profiles()[index].id;
+    state.profileId = profiles()[activeProfile_].id;
+    state.pinned = pins_.ids();
     state.save();
+}
+
+void TrayApp::showBalloon(const wchar_t* text, unsigned long flags)
+{
+    if (!iconAdded_ || hwnd_ == nullptr)
+        return;
+    NOTIFYICONDATAW data = makeNotifyData(static_cast<HWND>(hwnd_));
+    data.uFlags = NIF_INFO;
+    wcscpy_s(data.szInfoTitle, L"occam");
+    wcsncpy_s(data.szInfo, text, _TRUNCATE);
+    data.dwInfoFlags = flags;
+    Shell_NotifyIconW(NIM_MODIFY, &data);
 }
 
 void TrayApp::restartSelf()
@@ -821,6 +865,33 @@ void TrayApp::restartSelf()
     }
 }
 
+void TrayApp::appendProfileItem(void* menu, std::size_t index)
+{
+    if (index >= profiles().size())
+        return;
+    const std::wstring label = widen(profiles()[index].label);
+    const bool active = index == activeProfile_;
+
+    // The colour chip beside each name is the same swatch shown at the centre
+    // of the tray icon, so the mapping can be learned by using it. Set in the
+    // same call that inserts the item, by position: a pinned profile appears
+    // twice with one command id, and a lookup by command reaches only the first.
+    void* chip = (active && index < swatchesActive_.size())
+                     ? swatchesActive_[index]
+                     : (index < swatches_.size() ? swatches_[index] : nullptr);
+
+    MENUITEMINFOW info{};
+    info.cbSize = sizeof(info);
+    info.fMask = MIIM_ID | MIIM_STRING | MIIM_STATE | (chip != nullptr ? MIIM_BITMAP : 0);
+    info.wID = kMenuBase + static_cast<UINT>(index);
+    info.dwTypeData = const_cast<wchar_t*>(label.c_str());
+    info.fState = active ? MFS_CHECKED : MFS_UNCHECKED;
+    info.hbmpItem = static_cast<HBITMAP>(chip);
+
+    HMENU target = static_cast<HMENU>(menu);
+    InsertMenuItemW(target, static_cast<UINT>(GetMenuItemCount(target)), TRUE, &info);
+}
+
 void TrayApp::showMenu()
 {
     HMENU menu = CreatePopupMenu();
@@ -845,25 +916,50 @@ void TrayApp::showMenu()
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     const auto& list = profiles();
-    for (std::size_t i = 0; i < list.size(); ++i)
-    {
-        std::wstring label(list[i].label, list[i].label + std::strlen(list[i].label));
-        AppendMenuW(menu, MF_STRING | (i == activeProfile_ ? MF_CHECKED : 0),
-                    kMenuBase + i, label.c_str());
 
-        // The colour chip beside each name is the same swatch shown at the
-        // centre of the tray icon, so the mapping can be learned by using it.
-        void* chip = (i == activeProfile_ && i < swatchesActive_.size())
-                         ? swatchesActive_[i]
-                         : (i < swatches_.size() ? swatches_[i] : nullptr);
-        if (chip != nullptr)
-        {
-            MENUITEMINFOW info{};
-            info.cbSize = sizeof(info);
-            info.fMask = MIIM_BITMAP;
-            info.hbmpItem = static_cast<HBITMAP>(chip);
-            SetMenuItemInfoW(menu, kMenuBase + static_cast<UINT>(i), FALSE, &info);
-        }
+    // Favourites first, in the order they were pinned. A pinned profile also
+    // stays in its category: a pin is a shortcut, not a move.
+    for (const std::string& id : pins_.ids())
+        appendProfileItem(menu, profileIndex(id.c_str()));
+    if (!pins_.ids().empty())
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
+    // Uncategorised profiles -- Off and Focus -- sit at the top level, so the
+    // "make it stop" option is never more than one click away.
+    for (std::size_t i = 0; i < list.size(); ++i)
+        if (list[i].category == Category::None)
+            appendProfileItem(menu, i);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
+    for (Category category : {Category::Tech, Category::Organic, Category::Seasonal})
+    {
+        HMENU sub = CreatePopupMenu();
+        if (sub == nullptr)
+            continue;
+        for (std::size_t i = 0; i < list.size(); ++i)
+            if (list[i].category == category)
+                appendProfileItem(sub, i);
+
+        // Category items carry no chip, so MF_CHECKED is visible on them: it
+        // marks where the active profile lives. The submenu is owned by the
+        // parent and destroyed with it.
+        const bool holdsActive = list[activeProfile_].category == category;
+        AppendMenuW(menu, MF_POPUP | (holdsActive ? MF_CHECKED : 0),
+                    reinterpret_cast<UINT_PTR>(sub),
+                    widen(categoryLabel(category)).c_str());
+    }
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+
+    // The visible half of pinning; right-clicking any profile is the shortcut.
+    {
+        const std::wstring label = widen(list[activeProfile_].label);
+        const bool pinned = pins_.contains(list[activeProfile_].id);
+        const bool refused = !pinned && pins_.full();
+        const std::wstring text = pinned    ? L"Unpin \"" + label + L"\""
+                                : refused   ? L"Pin \"" + label + L"\" (5 max)"
+                                            : L"Pin \"" + label + L"\"";
+        AppendMenuW(menu, MF_STRING | (refused ? (MF_DISABLED | MF_GRAYED) : 0),
+                    kMenuPinToggle, text.c_str());
     }
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (preview_.visible() ? MF_CHECKED : 0),
@@ -894,7 +990,9 @@ void TrayApp::showMenu()
     // Required so the menu dismisses when the user clicks elsewhere; without it
     // the popup can be left orphaned on screen.
     SetForegroundWindow(static_cast<HWND>(hwnd_));
-    TrackPopupMenu(menu, TPM_RIGHTBUTTON, cursor.x, cursor.y, 0,
+    // No TPM_RIGHTBUTTON: right-click on a profile toggles its pin (via
+    // WM_MENURBUTTONUP) instead of selecting it. Left-click selects.
+    TrackPopupMenu(menu, 0, cursor.x, cursor.y, 0,
                    static_cast<HWND>(hwnd_), nullptr);
     PostMessageW(static_cast<HWND>(hwnd_), WM_NULL, 0, 0);
     DestroyMenu(menu);
@@ -916,19 +1014,11 @@ long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
     {
     case WM_RESTART_DONE:
     {
-        if (!iconAdded_ || hwnd_ == nullptr)
-            return 0;
-
         const bool ok = wparam != 0;
-        NOTIFYICONDATAW data = makeNotifyData(static_cast<HWND>(hwnd_));
-        data.uFlags = NIF_INFO;
-        wcscpy_s(data.szInfoTitle, L"occam");
-        wcscpy_s(data.szInfo,
-                 ok ? L"OpenRGB restarted. Every connected device was claimed."
-                    : L"OpenRGB restarted, but a connected device was not "
-                      L"claimed. Try again, or restart the service by hand.");
-        data.dwInfoFlags = ok ? NIIF_INFO : NIIF_WARNING;
-        Shell_NotifyIconW(NIM_MODIFY, &data);
+        showBalloon(ok ? L"OpenRGB restarted. Every connected device was claimed."
+                       : L"OpenRGB restarted, but a connected device was not "
+                         L"claimed. Try again, or restart the service by hand.",
+                    ok ? NIIF_INFO : NIIF_WARNING);
         return 0;
     }
 
@@ -963,9 +1053,29 @@ long long TrayApp::handleMessage(unsigned msg, unsigned long long wparam,
             // restart happened recently would look simply broken.
             restartOpenRgbAsync("requested from the tray", true);
         }
+        else if (id == kMenuPinToggle)
+        {
+            togglePin(activeProfile_);
+        }
         else if (id >= kMenuBase && id < kMenuBase + profiles().size())
         {
             selectProfile(id - kMenuBase);
+        }
+        return 0;
+    }
+
+    case WM_MENURBUTTONUP:
+    {
+        // Right-click on a profile toggles its pin without selecting it. The
+        // menu is then closed: it was built before the change, and a stale
+        // menu showing the old pins would look like the click did nothing.
+        const UINT id = GetMenuItemID(reinterpret_cast<HMENU>(lparam),
+                                      static_cast<int>(wparam));
+        if (id != static_cast<UINT>(-1) && id >= kMenuBase
+            && id < kMenuBase + profiles().size())
+        {
+            togglePin(id - kMenuBase);
+            EndMenu();
         }
         return 0;
     }
