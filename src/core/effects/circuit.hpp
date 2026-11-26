@@ -4,6 +4,28 @@
 
 namespace occam {
 
+/// Geometry for Circuit's packets, separate from the effect so it can be tested.
+namespace circuit {
+
+/// One lane per keyboard row. The keyboard is the only device that can show a
+/// packet crisply, so lanes follow its rows rather than the canvas's.
+inline constexpr int kLaneCount = 6;
+
+/// Lane centre in canvas cells.
+float laneCenterY(int lane, float canvasHeight);
+
+struct Vec2
+{
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+/// Whether two heads, each moving linearly from *0 to *1 over one tick, came
+/// within `radius` cells of each other at any moment of it.
+bool headsCollide(Vec2 a0, Vec2 a1, Vec2 b0, Vec2 b1, float radius = 0.6f);
+
+}  // namespace circuit
+
 /// Dim static traces with occasional pulses running along them.
 ///
 /// The base pattern never moves, which is what keeps it calm; all the motion is

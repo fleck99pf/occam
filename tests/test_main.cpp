@@ -363,6 +363,25 @@ void testAppState()
     check(occam::AppState::parse("not json").profileId.empty(), "garbage yields defaults");
 }
 
+/// Circuit's lanes and collision test. Collision matters most at a frame hitch:
+/// head-on packets close at the sum of their speeds and can swap places inside
+/// one tick, so testing only end positions would let them pass through.
+void testCircuitGeometry()
+{
+    section("circuit geometry");
+    using namespace occam::circuit;
+    checkNear(laneCenterY(0, 12.0f), 4.85f, "lane 0 sits on the top key row", 0.01f);
+    checkNear(laneCenterY(5, 12.0f), 11.35f, "lane 5 sits on the bottom key row", 0.01f);
+
+    check(headsCollide({10, 6}, {14, 6}, {14, 6}, {10, 6}), "head-on swap collides");
+    check(headsCollide({10, 6}, {10.3f, 6}, {10.5f, 6}, {10.4f, 6}), "adjacent heads collide");
+    check(!headsCollide({10, 4.85f}, {14, 4.85f}, {14, 6.15f}, {10, 6.15f}),
+          "neighbouring lanes pass");
+    check(headsCollide({12, 4}, {12, 8}, {14, 6}, {10, 6}),
+          "a turning packet crossing a lane collides");
+    check(!headsCollide({0, 6}, {1, 6}, {20, 6}, {19, 6}), "far apart does not");
+}
+
 }  // namespace
 
 int main()
@@ -376,6 +395,7 @@ int main()
     testSnapshot();
     testPins();
     testAppState();
+    testCircuitGeometry();
 
     std::printf("\n%d checks, %d failure(s)\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;

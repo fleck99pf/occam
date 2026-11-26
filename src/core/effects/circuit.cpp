@@ -4,8 +4,36 @@
 #include <cmath>
 
 #include "core/effects/util.hpp"
+#include "core/layout.hpp"
 
 namespace occam {
+
+namespace circuit {
+
+float laneCenterY(int lane, float canvasHeight)
+{
+    const float rows = static_cast<float>(kLaneCount);
+    return (layout::kKeyboardTop + (static_cast<float>(lane) + 0.5f) / rows * (1.0f - layout::kKeyboardTop))
+           * canvasHeight;
+}
+
+bool headsCollide(Vec2 a0, Vec2 a1, Vec2 b0, Vec2 b1, float radius)
+{
+    // Closest approach of the relative motion: b as seen from a. Checking only
+    // end positions misses a head-on pair that swaps places inside one tick.
+    const float px = b0.x - a0.x;
+    const float py = b0.y - a0.y;
+    const float vx = (b1.x - b0.x) - (a1.x - a0.x);
+    const float vy = (b1.y - b0.y) - (a1.y - a0.y);
+    const float vv = vx * vx + vy * vy;
+    float s = vv > 1e-9f ? -(px * vx + py * vy) / vv : 0.0f;
+    s = std::clamp(s, 0.0f, 1.0f);
+    const float dx = px + vx * s;
+    const float dy = py + vy * s;
+    return dx * dx + dy * dy <= radius * radius;
+}
+
+}  // namespace circuit
 
 void CircuitEffect::render(Canvas& canvas, float t, float dt)
 {
