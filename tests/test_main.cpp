@@ -10,6 +10,7 @@
 // Deliberately no test framework: a handful of macros keeps this dependency-free
 // like the rest of the project, and the output is legible without one.
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <cstdio>
@@ -55,6 +56,21 @@ void checkNear(float actual, float expected, const char* what,
     ++gFailures;
     std::printf("  FAIL  %s :: %s (expected %.4f, got %.4f)\n",
                 gSection, what, expected, actual);
+}
+
+/// Every channel finite and within [0, 1]. An effect that leaks NaN or
+/// overflows produces garbage frames rather than failing loudly.
+bool allFinite(const occam::Canvas& canvas)
+{
+    for (std::size_t y = 0; y < canvas.height(); ++y)
+        for (std::size_t x = 0; x < canvas.width(); ++x)
+        {
+            const occam::Texel& t = canvas.at(x, y);
+            for (float c : {t.r, t.g, t.b})
+                if (!std::isfinite(c) || c < 0.0f || c > 1.0f)
+                    return false;
+        }
+    return true;
 }
 
 // --------------------------------------------------------------------- json
@@ -382,6 +398,36 @@ void testCircuitGeometry()
     check(!headsCollide({0, 6}, {1, 6}, {20, 6}, {19, 6}), "far apart does not");
 }
 
+/// Circuit over half an hour: limits hold, bad packets and collisions actually
+/// happen, and a frame hitch cannot break it.
+void testCircuitEffect()
+{
+    section("circuit effect");
+    occam::Canvas canvas(32, 12);
+    occam::CircuitEffect fx{1234u};
+    const float dt = 1.0f / 30.0f;
+    int maxLive = 0;
+    int maxBad = 0;
+    for (int i = 0; i < 30 * 60 * 30; ++i)
+    {
+        canvas.clear();
+        fx.render(canvas, static_cast<float>(i) * dt, dt);
+        maxLive = std::max(maxLive, fx.livePackets());
+        maxBad = std::max(maxBad, fx.liveBadPackets());
+    }
+    check(maxLive <= 8, "never more than 8 packets");
+    check(maxBad <= 2, "never more than 2 bad packets");
+    check(maxBad >= 1, "bad packets do appear");
+    check(fx.collisions() > 0, "collisions happen over half an hour");
+    check(allFinite(canvas), "canvas stays finite");
+
+    canvas.clear();
+    fx.render(canvas, 0.0f, 0.25f);
+    canvas.clear();
+    fx.render(canvas, 0.0f, 5.0f);
+    check(allFinite(canvas), "large dt stays finite");
+}
+
 }  // namespace
 
 int main()
@@ -396,6 +442,7 @@ int main()
     testPins();
     testAppState();
     testCircuitGeometry();
+    testCircuitEffect();
 
     std::printf("\n%d checks, %d failure(s)\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;

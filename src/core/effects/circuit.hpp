@@ -26,13 +26,23 @@ bool headsCollide(Vec2 a0, Vec2 a1, Vec2 b0, Vec2 b1, float radius = 0.6f);
 
 }  // namespace circuit
 
-/// Dim static traces with occasional pulses running along them.
+/// Dim static traces with packets running along them.
 ///
 /// The base pattern never moves, which is what keeps it calm; all the motion is
-/// a handful of pulses travelling paths that were already there.
+/// a handful of packets travelling lanes that sit on the keyboard's rows. Good
+/// packets run left to right in a teal-to-green band; the occasional red "bad"
+/// packet runs right to left, and when the two meet head-on both end in a small
+/// spray of sparks in each other's colours.
+///
+/// Lanes follow key rows rather than canvas rows on purpose. The old pulses ran
+/// on single canvas rows, a third of which lie above the keyboard's band --
+/// invisible except as a faint wash on the soundbar -- and the rest straddled
+/// two key rows and blurred across both.
 class CircuitEffect final : public IEffect
 {
 public:
+    explicit CircuitEffect(unsigned seed = 0x9E3779B9u) : seed_(seed) {}
+
     const char* name() const override { return "circuit"; }
     void render(Canvas& canvas, float t, float dt) override;
     int preferredTickHz() const override { return 30; }
@@ -54,19 +64,81 @@ public:
         return r;
     }
 
+    /// Observation for tests.
+    int livePackets() const;
+    int liveBadPackets() const;
+    int collisions() const { return collisions_; }
+
 private:
-    struct Pulse
+    static constexpr int kPacketCount = 8;
+    static constexpr int kMaxBad = 2;
+    static constexpr int kTrailSamples = 12;
+    static constexpr int kSparkCount = 32;
+    static constexpr int kFlashCount = 4;
+
+    enum class Phase
     {
-        int track = 0;        ///< Which row carries it.
-        float position = 0.0f;
-        float speed = 0.35f;
-        bool active = false;
+        Run,      ///< On its lane, before any turn.
+        Turning,  ///< Moving vertically towards its target lane.
+        After,    ///< On its new lane, or never turning.
     };
 
-    static constexpr int kPulseCount = 5;
-    Pulse pulses_[kPulseCount]{};
+    struct Packet
+    {
+        bool active = false;
+        bool bad = false;     ///< Travels right to left.
+        bool dying = false;   ///< Collided: head gone, tail fading.
+        float fade = 1.0f;
+        float x = 0.0f;       ///< Head, canvas cells.
+        float y = 0.0f;
+        float targetY = 0.0f;
+        float turnX = 0.0f;
+        Phase phase = Phase::After;
+        float baseSpeed = 10.0f;  ///< Cells per second.
+        float driftPhase = 0.0f;
+        float driftRate = 1.0f;
+        Rgb color{0, 255, 200};
+
+        /// Recent head positions, newest at trailHead, spaced ~0.5 cells, so
+        /// the tail follows the path the head actually took -- around a turn.
+        circuit::Vec2 trail[kTrailSamples]{};
+        int trailHead = 0;
+        int trailCount = 0;
+    };
+
+    struct Spark
+    {
+        bool active = false;
+        float x = 0.0f;
+        float y = 0.0f;
+        float vx = 0.0f;
+        float vy = 0.0f;
+        float age = 0.0f;
+        float life = 0.4f;
+        Rgb color{255, 255, 255};
+    };
+
+    /// Derived soundbar flash: the bar cannot see a collision on the keyboard,
+    /// so it gets its own dim glow at the collision's column.
+    struct Flash
+    {
+        bool active = false;
+        float x = 0.0f;
+        float age = 0.0f;
+        Rgb color{255, 255, 255};
+    };
+
+    void spawn(int w, int h);
+    void advance(Packet& p, float distance);
+    void collide(Packet& a, Packet& b);
+    void drawPacket(Canvas& canvas, const Packet& p) const;
+
+    Packet packets_[kPacketCount]{};
+    Spark sparks_[kSparkCount]{};
+    Flash flashes_[kFlashCount]{};
     float spawnTimer_ = 0.0f;
-    unsigned seed_ = 0x9E3779B9u;
+    int collisions_ = 0;
+    unsigned seed_;
 };
 
 }  // namespace occam
